@@ -8,6 +8,8 @@ using NovaTouchUpdater;
 
 internal static partial class Program
 {
+    private static IPAddress[] TestUpdaterAddresses(string host) => [IPAddress.Parse("192.0.2.7"), IPAddress.Parse("2001:db8::8")];
+
     private static void WinRmClientSetupTests()
     {
         using var fixture = new WinRmCaFixture();
@@ -42,19 +44,23 @@ internal static partial class Program
             Assert(ipCertificate.Extensions.OfType<X509SubjectAlternativeNameExtension>().Single().EnumerateIPAddresses().Contains(IPAddress.Parse("192.0.2.20")),
                 "IP-based targets receive an IP subject alternative name");
 
-        string httpCommand = WinRmClientSetup.CreateCommand("POS01", false, 443);
+        var sources = TestUpdaterAddresses("POS01");
+        string httpCommand = WinRmClientSetup.CreateCommand("POS01", false, 443, sources);
         Assert(httpCommand.StartsWith("powershell.exe -NoLogo -NoProfile -Command { ") && httpCommand.Contains("$Port = 5985;") &&
             httpCommand.Contains("New-NetFirewallRule") && !httpCommand.Contains("CertificateData") && !httpCommand.Contains('\n'),
             "HTTP copies a readable one-liner for TCP 5985 with an explicit firewall rule");
-        Assert(httpCommand == WinRmClientSetup.CreateCommand("192.0.2.20", false, 0),
-            "the simple HTTP command works independently of hostname, target IP, HTTPS port and local network adapters");
-        string command = WinRmClientSetup.CreateCommand("POS01.example.invalid", true, 443, material);
+        const string assignment = "$updaterIPs = @('192.0.2.7','2001:db8::8')";
+        Assert(httpCommand.Contains(assignment) && httpCommand.Contains("RemoteAddress = $updaterIPs") &&
+            RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01", false, 0, [])) &&
+            RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01", false, 0, [IPAddress.Loopback])),
+            "HTTP requires explicit updater addresses");
+        string command = WinRmClientSetup.CreateCommand("POS01.example.invalid", true, 443, sources, material);
         string https = Encoding.Unicode.GetString(Convert.FromBase64String(command.Split(' ')[^1]));
         JsonElement input = WinRmSetupInput(command);
         WinRmSetupShellTests(command);
         Assert(input.GetProperty("Port").GetInt32() == 443 && https.Contains("$Transport = 'HTTPS'") && https.Contains("-UseSSL:($Transport -eq 'HTTPS')") &&
-            https.Contains("New-NetFirewallRule") && https.Contains("LocalSubnet") &&
-            !https.Contains("ManagementAddresses"), "HTTPS uses the selected port and Windows network profile boundaries without assuming the updater source IP");
+            https.Contains("New-NetFirewallRule") && https.Contains(assignment) &&
+            https.Contains("RemoteAddress = $updaterIPs"), "HTTPS uses the selected port and updater addresses");
         Assert(https.Contains("$env:PSModulePath = \"$PSHOME\\Modules;$env:ProgramFiles\\WindowsPowerShell\\Modules\""),
             "HTTPS setup uses native Windows PowerShell modules even when launched by PowerShell 7 or a separate process");
         Assert(command.Length < 32760 && !command.Contains('\n') &&
@@ -63,9 +69,9 @@ internal static partial class Program
         Assert(!command.Contains(Convert.ToBase64String(fixture.Key.ExportPkcs8PrivateKey())) &&
             !https.Contains("SkipCACheck") && !https.Contains("SkipCNCheck") && !https.Contains("AllowUnencrypted"),
             "the client setup never contains the CA private key or disables TLS certificate checks");
-        Assert(RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01';exit", false, 0)) &&
-            RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01", true, 443)) &&
-            RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01", true, 0, material)),
+        Assert(RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01';exit", false, 0, sources)) &&
+            RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01", true, 443, sources)) &&
+            RejectsSetup(() => WinRmClientSetup.CreateCommand("POS01", true, 0, sources, material)),
             "invalid hostnames, missing HTTPS material and invalid HTTPS ports are rejected");
         using (var nonCa = new WinRmCaFixture(isCa: false))
             Assert(RejectsSetup(() => WinRmCertificateAuthority.Load(nonCa.CertificatePath, nonCa.KeyPath)), "a normal server certificate cannot be misused as an issuing CA");
@@ -94,7 +100,7 @@ internal static partial class Program
         using var material = authority.Issue(Environment.MachineName);
         using var leaf = new X509Certificate2(material.Pfx, material.Password, X509KeyStorageFlags.EphemeralKeySet);
         WinRmRevocationTests(issuer, leaf, material.RevocationList);
-        string command = WinRmClientSetup.CreateCommand(Environment.MachineName, true, 5986, material);
+        string command = WinRmClientSetup.CreateCommand(Environment.MachineName, true, 5986, TestUpdaterAddresses(Environment.MachineName), material);
         Console.WriteLine("PASS supplied PEM pair signs a valid host certificate; one-line length: " + command.Length);
     }
 
@@ -106,6 +112,7 @@ internal static partial class Program
         T Read<T>(string name) => (T)typeof(WinRmTestForm).GetField(name, Private)!.GetValue(dialog)!;
         void Write(string name, object value) => typeof(WinRmTestForm).GetField(name, Private)!.SetValue(dialog, value);
         string copied = "";
+        Write("resolveUpdaterAddresses", (Func<string, IPAddress[]>)TestUpdaterAddresses);
         Write("copyText", (Action<string>)(value => copied = value));
         Write("showConfigurationError", (Action<string>)(_ => throw new InvalidOperationException("Client setup generation unexpectedly failed.")));
         bool trusted = false;
@@ -206,6 +213,7 @@ internal static partial class Program
         Assert(Read<WinRmCertificateAuthority>("authority").Thumbprint == embedded.Thumbprint && Read<bool>("usingDefaultCertificate"),
             "HTTPS without a certificate selection immediately uses the built-in certificate");
         string copied = "";
+        Write("resolveUpdaterAddresses", (Func<string, IPAddress[]>)TestUpdaterAddresses);
         Write("copyText", (Action<string>)(command => copied = command));
         Write("showConfigurationError", (Action<string>)(_ => throw new InvalidOperationException("Built-in HTTPS setup unexpectedly failed.")));
         var worker = new SetupDiagnosticRunner(true);

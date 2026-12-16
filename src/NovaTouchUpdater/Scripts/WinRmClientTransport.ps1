@@ -57,15 +57,17 @@ try {
     elseif ($Transport -eq 'HTTPS' -or !$listener.Enabled -or $listener.Port -ne $Port) { Set-WSManInstance winrm/config/Listener -SelectorSet $selector -ValueSet $listenerValues | Out-Null };
     foreach ($scope in 'Domain,Private','Public') {
         $name = $baseName;
-        $remote = 'Any';
-        if ($scope -eq 'Public') { $name += '-Public'; $remote = 'LocalSubnet' };
+        if ($scope -eq 'Public') { $name += '-Public' };
         $display = "NovaTouch Updater WinRM $Transport (TCP $Port, $scope)";
-        $rule = @{ Name = $name; Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'TCP'; LocalPort = $Port; Profile = $scope.Split(','); RemoteAddress = $remote };
+        $rule = @{ Name = $name; Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'TCP'; LocalPort = $Port; Profile = $scope.Split(','); RemoteAddress = $updaterIPs };
         if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { Set-NetFirewallRule @rule -NewDisplayName $display }
         else { New-NetFirewallRule @rule -DisplayName $display | Out-Null };
-        if ((Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction Stop).Enabled -ne 'True') { throw "Firewallregel $name ist nicht aktiv." };
+        $active = Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction Stop;
+        if ($active.Enabled -ne 'True' -or $active.Action -ne 'Allow') { throw "Firewallregel $name ist nicht aktiv." };
+        $actual = ($active | Get-NetFirewallAddressFilter).RemoteAddress;
+        if (Compare-Object $updaterIPs $actual) { throw "Firewallregel $name hat falsche Remoteadressen. Erwartet: $updaterIPs. Aktiv: $actual" };
     };
     Test-WSMan -ComputerName localhost -Port $Port -UseSSL:($Transport -eq 'HTTPS') | Out-Null;
 } finally { Disable-OtherWinRmAccess };
 if (!(Get-SetupListeners | Where-Object { $_.Enabled -and $_.Transport -eq $Transport -and $_.Port -eq $Port -and $_.Address -eq '*' })) { throw "Gewählter WinRM-Listener $Transport/$Port ist nicht aktiv." };
-Write-Host "Nur WinRM $Transport / TCP $Port ist aktiv. Firewallregeln eingerichtet. Im Updater erneut prüfen." -ForegroundColor Green;
+Write-Host "Nur WinRM $Transport / TCP $Port ist aktiv. Updater-IP für alle Profile: $updaterIPs. Im Updater erneut prüfen." -ForegroundColor Green;

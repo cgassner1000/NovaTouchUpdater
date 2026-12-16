@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -16,10 +17,31 @@ internal static class WinRmClientSetup
         return host;
     }
 
-    internal static string CreateCommand(string host, bool https, int port, WinRmClientCertificate? certificate = null)
+    internal static IPAddress[] ResolveUpdaterAddresses(string host)
+    {
+        var sources = new HashSet<IPAddress>();
+        foreach (var target in Dns.GetHostAddresses(ValidateHost(host)))
+        {
+            try
+            {
+                // UDP Connect selects the outgoing route without sending a packet or requiring WinRM.
+                using var socket = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+                socket.Connect(target, 5985);
+                if (socket.LocalEndPoint is IPEndPoint local && !IPAddress.IsLoopback(local.Address))
+                    sources.Add(new IPAddress(local.Address.GetAddressBytes())); // Interface indices are local to the updater.
+            }
+            catch (SocketException) { } // Another DNS result may have a usable route.
+        }
+        return sources.ToArray();
+    }
+
+    internal static string CreateCommand(string host, bool https, int port, IPAddress[] sources, WinRmClientCertificate? certificate = null)
     {
         host = ValidateHost(host);
-        string transportSetup = Environment.NewLine + ReadTemplate("Transport");
+        if (sources.Length == 0 || sources.Any(ip => IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)))
+            throw new InvalidOperationException($"Keine Updater-IP für {host} ermittelt. DNS und Netzwerkroute prüfen.");
+        string addresses = string.Join(",", sources.Select(ip => $"'{ip}'"));
+        string transportSetup = Environment.NewLine + $"$updaterIPs = @({addresses});" + Environment.NewLine + ReadTemplate("Transport");
         if (!https) return HttpOneLine(ReadTemplate("Http") + transportSetup);
         if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (certificate is null) throw new InvalidOperationException("Für HTTPS zuerst das gemeinsame CA-Zertifikat und den Schlüssel laden.");

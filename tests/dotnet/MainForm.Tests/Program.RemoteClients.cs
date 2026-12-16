@@ -80,6 +80,7 @@ internal static partial class Program
                     Assert(requests.Length == 1 && requests[0].Host == added.Host && !requests[0].UseSsl &&
                         WinRmField<WorkerRequest>(dialog, "preparation").Hosts.SequenceEqual([added.Host]),
                         "row WinRM configuration limits diagnostics and local TrustedHosts preparation to the clicked remote");
+                    typeof(WinRmTestForm).GetField("resolveUpdaterAddresses", Private)!.SetValue(dialog, (Func<string, System.Net.IPAddress[]>)TestUpdaterAddresses);
                     typeof(WinRmTestForm).GetField("copyText", Private)!.SetValue(dialog, new Action<string>(text => copied = text));
                     SynchronizationContext.SetSynchronizationContext(context);
                     Complete(dialog.RunDiagnosticsAsync(diagnostic));
@@ -89,7 +90,7 @@ internal static partial class Program
                 }));
                 Call(form, "PrepareHostActionsMenu", added);
                 menu.Items["hostWinRm"]!.PerformClick(); Complete(Field<Task>(form, "hostActionTask"));
-                Assert(copied == WinRmClientSetup.CreateCommand(added.Host, false, 5986) &&
+                Assert(copied == WinRmClientSetup.CreateCommand(added.Host, false, 5986, TestUpdaterAddresses(added.Host)) &&
                     diagnostic.Requests.All(request => request.Action == "winrm-prepare" ? request.Hosts.SequenceEqual([added.Host]) : request.Host == added.Host),
                     "the unchanged HTTP copy/paste command is available for this host, even if local preparation fails=" + prepFails);
             }
