@@ -604,7 +604,9 @@ try {
         Progress 'Versionen' 'Dienste und installierte Versionen werden ausgelesen'
         $services = @(InvokeWorkerCommand -Session $session -ScriptBlock ${function:ReadInventory} -ErrorAction Stop)
         if ($req.Action -eq 'scan') {
+            $registers = InvokePosRegisterLookup $session $req $software.InstalledPrograms
             Emit @{ Event='result'; Success=$true; Message='Versionen und Software geprüft'; Services=$services;
+                Rk=$registers.Rk; RkHint=$registers.RkHint;
                 DotNet48Installed=$software.DotNet48Installed; PosVersion=$software.PosVersion; NtcVersion=$software.NtcVersion; InstalledPrograms=@($software.InstalledPrograms);
                 HasIrisInstances=$(if ($null -ne $software.PSObject.Properties['HasIrisInstances']) { $software.HasIrisInstances } else { $null }) }
             exit 0

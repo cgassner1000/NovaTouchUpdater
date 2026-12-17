@@ -132,6 +132,88 @@ function ReadSoftwareIniConnection([string]$Path) {
     [pscustomobject]@{ Server=$server; Port=$port; Namespace=$namespace; User=$user; Password=$password; Ssl=($values['SSL'] -match '^(1|true)$') }
 }
 
+function ReadPosRegisters($Connection, [string[]]$Addresses) {
+    $command = $Connection.CreateCommand()
+    $reader = $null
+    try {
+        $markers = foreach ($address in $Addresses) {
+            $parameter = $command.CreateParameter()
+            $parameter.Value = $address
+            [void]$command.Parameters.Add($parameter)
+            '?'
+        }
+        $command.CommandText = 'SELECT DISTINCT KASSA FROM NT.KassenDev WHERE ipadresse IN (' + ($markers -join ',') + ')'
+        $command.CommandTimeout = 5
+        $reader = $command.ExecuteReader()
+        while ($reader.Read()) {
+            $number = ([string]$reader.GetValue(0)).Trim() -replace '^RK', ''
+            if ($number) { $number }
+        }
+    } finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        $command.Dispose()
+    }
+}
+
+# Executed on the POS host. Only the formatted result and a fixed diagnostic leave the session.
+function GetPosRegisters([string[]]$Addresses, [string[]]$Locations, [byte[]]$Driver) {
+    $ErrorActionPreference = 'Stop'
+    $result = [pscustomobject]@{ Rk=''; RkHint='novacom.ini nicht gefunden.' }
+    $connection = $null
+    try {
+        try { $paths = @((FindSoftwareDatabaseConfiguration -PosOnly).Paths) }
+        catch { $paths = @(); $result.RkHint = 'POS-Dienstpfad nicht lesbar.' }
+        if (!$paths.Count) {
+            foreach ($folder in $Locations) {
+                if ($folder -notmatch '^[A-Za-z]:\\') { continue }
+                $path = Join-Path $folder 'novacom.ini'
+                if (Test-Path -LiteralPath $path -PathType Leaf) { $paths = @($path); break }
+            }
+        }
+        if (!$paths.Count) { return $result }
+        $result.RkHint = 'Datenbankeinstellungen in novacom.ini nicht lesbar.'
+        $definition = ReadSoftwareIniConnection $paths[0]
+        $result.RkHint = 'IRIS-Treiber nicht verfügbar.'
+        $assembly = [Reflection.Assembly]::Load($Driver)
+        $provider = @{ ConnectionType=$assembly.GetType('InterSystems.Data.IRISClient.IRISConnection', $true)
+            BuilderType=$assembly.GetType('InterSystems.Data.IRISClient.IRISConnectionStringBuilder', $true) }
+        $result.RkHint = 'IRIS-Verbindung aus novacom.ini fehlgeschlagen.'
+        $connection = OpenSoftwareDatabase $provider $definition $definition.Namespace -SqlOnly
+        $result.RkHint = 'NT.KassenDev konnte nicht abgefragt werden.'
+        $numbers = @(ReadPosRegisters $connection $Addresses | Sort-Object -Unique |
+            Sort-Object { if ($_ -match '^\d+$') { [decimal]$_ } else { [decimal]::MaxValue } }, { $_ })
+        $result.Rk = ($numbers | ForEach-Object { 'RK' + $_ }) -join ','
+        $result.RkHint = if ($numbers.Count) { '' } else { 'Keine Kassa für ' + ($Addresses -join ', ') + ' gefunden.' }
+    } catch { return $result }
+    finally { if ($null -ne $connection) { $connection.Dispose() } }
+    return $result
+}
+
+function InvokePosRegisterLookup($Session, $Request, $Programs) {
+    $empty = [pscustomobject]@{ Rk=''; RkHint='' }
+    $pos = @($Programs | Where-Object Kind -eq 'pos')
+    if (!$pos.Count) { return $empty }
+    try {
+        $empty.RkHint = 'IP-Adresse für den Kassenabgleich nicht ermittelbar.'
+        $name = if (TestLocalSession $Session) { [Net.Dns]::GetHostName() } else { [string]$Request.Host }
+        $addresses = @([Net.Dns]::GetHostAddresses($name) | Where-Object { ![Net.IPAddress]::IsLoopback($_) } |
+            ForEach-Object { $_.ToString().Split('%')[0] } | Sort-Object -Unique)
+        if (!$addresses.Count) { return $empty }
+        $empty.RkHint = 'Kassenabgleich nicht verfügbar.'
+        $locations = @(foreach ($program in $pos) {
+            if ($program.InstallLocation) { $program.InstallLocation }
+            if ($program.ExecutablePath) { [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($program.ExecutablePath)) }
+        })
+        $driver = [IO.File]::ReadAllBytes((Join-Path $Request.DatabaseProviderDirectory 'InterSystems.Data.IRISClient.dll'))
+        $code = 'param($addresses,$locations,$driver);'
+        foreach ($helper in 'FindSoftwareDatabaseConfiguration','DecodeSoftwareCredential','ReadSoftwareIniConnection','OpenSoftwareDatabase','ReadPosRegisters','GetPosRegisters') {
+            $code += "function $helper {" + (Get-Item "function:$helper").Definition + "};"
+        }
+        $block = [scriptblock]::Create($code + 'GetPosRegisters $addresses $locations $driver')
+        return InvokeWorkerCommand -Session $Session -ScriptBlock $block -ArgumentList $addresses,$locations,$driver -ErrorAction Stop
+    } catch { return $empty }
+}
+
 function ReadSoftwareConnections([string[]]$Paths) {
     $seen = @{}
     foreach ($path in $Paths) {
@@ -146,7 +228,7 @@ function ReadSoftwareConnections([string[]]$Paths) {
     }
 }
 
-function FindSoftwareDatabaseConfiguration {
+function FindSoftwareDatabaseConfiguration([switch]$PosOnly) {
     $names = @{ 'novacom ntcontrol updateservice'='ntc'; 'novacom pos updateservice'='pos' }
     $filter = "Name='novacom ntcontrol updateservice' OR Name='novacom pos updateservice' OR DisplayName='novacom ntcontrol updateservice' OR DisplayName='novacom pos updateservice'"
     # Local CIM uses COM, without WinRM. Do not filter on running/start state.
@@ -156,6 +238,7 @@ function FindSoftwareDatabaseConfiguration {
         $name = [string]$service.Name
         $display = if ($null -ne $service.PSObject.Properties['DisplayName']) { [string]$service.DisplayName } else { '' }
         $kind = if ($names.ContainsKey($name)) { $names[$name] } elseif ($names.ContainsKey($display)) { $names[$display] } else { continue }
+        if ($PosOnly -and $kind -ne 'pos') { continue }
         $command = [Environment]::ExpandEnvironmentVariables([string]$service.PathName)
         if ($command -match '^\s*"([^"\r\n]+\.exe)"(?:\s|$)' -or $command -match '^\s*([^"\r\n]+?\.exe)(?:\s|$)') { $exe = $Matches[1] }
         else { throw "EXE-Pfad des Update-Dienstes '$name' ist nicht lesbar." }
@@ -236,16 +319,18 @@ function InitializeSoftwareDatabaseProvider([string[]]$Directories, [string[]]$F
     throw ("Kein ladbarer InterSystems-.NET-Framework-Provider für Objektzugriffe gefunden ($runtime). " + $details)
 }
 
-function OpenSoftwareDatabase($Provider, $Definition, [string]$Namespace) {
+function OpenSoftwareDatabase($Provider, $Definition, [string]$Namespace, [switch]$SqlOnly) {
     $builder = [Activator]::CreateInstance($Provider.BuilderType)
     # Call CLR setters explicitly: PowerShell treats connection-string builders
     # as dictionaries, where property assignments may instead create keywords.
     $builder.set_Server($Definition.Server); $builder.set_Port($Definition.Port)
     $builder.set_Namespace($Namespace); $builder.set_User($Definition.User); $builder.set_Password($Definition.Password)
-    $builder.set_Ssl($Definition.Ssl); $builder.set_Pooling($false); $builder.set_ConnectionTimeout(15)
+    $timeout = if ($SqlOnly) { 5 } else { 15 }
+    $builder.set_Ssl($Definition.Ssl); $builder.set_Pooling($false); $builder.set_ConnectionTimeout($timeout)
     $connection = [Activator]::CreateInstance($Provider.ConnectionType)
     try {
         $connection.ConnectionString = $builder.get_ConnectionString(); $connection.Open()
+        if ($SqlOnly) { return $connection }
         # The bindings otherwise return generic IRISObjects even when the
         # signature explicitly requests IRISBinaryStream. Built-in projections
         # live in this assembly; no generated application DLL is needed.
@@ -253,6 +338,7 @@ function OpenSoftwareDatabase($Provider, $Definition, [string]$Namespace) {
         return $connection
     }
     catch {
+        if ($SqlOnly) { $connection.Dispose(); throw 'IRIS-Verbindung fehlgeschlagen.' }
         $detail = GetSoftwareDatabaseError $_ @($Definition.User, $Definition.Password)
         $connection.Dispose()
         throw "Datenbankverbindung fehlgeschlagen. Server, Port, SQL-Zugang und Berechtigungen prüfen. Ursache: $detail"

@@ -14,6 +14,8 @@ internal sealed class HostState
     public ConnectionState ConnectionState { get; } = new();
     public string Connection { get => ConnectionState.Status; set => ConnectionState.SetForegroundStatus(value); }
     public bool? DotNet48Installed { get; set; }
+    public string Rk { get; set; } = "";
+    public string RkHint { get; set; } = "";
     public string Payment { get; set; } = "–";
     public string Fiscal { get; set; } = "–";
     public string ServerSuite { get; set; } = "–";

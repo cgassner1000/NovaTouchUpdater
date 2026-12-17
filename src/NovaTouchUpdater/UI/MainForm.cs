@@ -756,6 +756,9 @@ public sealed partial class MainForm : Form
         table.Columns.Add("ksm", "NT3.ServiceDisplay");
         table.Columns.Add("ntv", "NovaTouch Voucher");
         table.Columns.Add("oman", "NovaTouch SOL");
+        table.Columns.Add("rk", "RK");
+        table.Columns["rk"].DisplayIndex = table.Columns["hostname"].DisplayIndex + 1;
+        table.Columns["rk"].ToolTipText = "Registrierkassen aus NT.KassenDev zur IP-Adresse dieses POS-Rechners";
         table.Columns["ksm"].DisplayIndex = table.Columns["serversuite"].DisplayIndex + 1;
         table.Columns["ntc"].DisplayIndex = table.Columns["pos"].DisplayIndex;
         table.Columns["ntv"].DisplayIndex = table.Columns["pos"].DisplayIndex + 1;
@@ -1490,6 +1493,7 @@ public sealed partial class MainForm : Form
                     {
                         h.Connection = "Prüfung läuft"; h.Phase = "Verbindung"; h.Result = "Läuft"; h.Error = ""; h.Scanned = false;
                         h.DotNet48Installed = null; h.PosVersion = h.NtcVersion = "–";
+                        h.Rk = h.RkHint = "";
                     });
                     var result = await DoWorkerAsync(host, "probe", token);
                     Mark(host, h =>
@@ -1983,6 +1987,8 @@ public sealed partial class MainForm : Form
     private void ReadScanInventory(HostState h, WorkerResult result)
     {
         h.DotNet48Installed = result.DotNet48Installed;
+        h.Rk = result.Rk;
+        h.RkHint = result.RkHint;
         ReadMsiInventory(h, result);
         h.Services = result.Services.ToList();
         if (result.Success) { ReadVersions(h); h.InstalledComponents = InstalledComponents(h); h.HasIrisInstances = result.HasIrisInstances; }
@@ -2028,6 +2034,8 @@ public sealed partial class MainForm : Form
         cells["include"].ReadOnly = h.IsLocal && LocalFallback;
         cells["include"].Value = h.IsSelected;
         cells["hostname"].Value = h.DisplayName;
+        cells["rk"].Value = h.Rk;
+        cells["rk"].ToolTipText = h.RkHint.Length > 0 ? h.RkHint : h.Rk;
         if (!Equals(cells["connection"].Tag, connectionUsesHttps))
         {
             cells["connection"].Tag = connectionUsesHttps;

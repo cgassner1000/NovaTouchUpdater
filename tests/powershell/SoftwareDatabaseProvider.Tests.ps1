@@ -32,7 +32,47 @@ using System.Reflection;
 [assembly: AssemblyVersion("99.0.0.0")]
 namespace InterSystems.Data.IRISClient {
     public class ClientBase { }
-    public sealed class IRISConnectionStringBuilder { }
+    public sealed class IRISConnectionStringBuilder {
+        public string Server, Namespace, User, Password;
+        public int Port;
+        public void set_Server(string value) { Server = value; }
+        public void set_Namespace(string value) { Namespace = value; }
+        public void set_Port(int value) { Port = value; }
+        public void set_User(string value) { User = value; }
+        public void set_Password(string value) { Password = value; }
+        public void set_Ssl(bool value) {}
+        public void set_Pooling(bool value) {}
+        public void set_ConnectionTimeout(int value) {}
+        public string get_ConnectionString() { return Server + ":" + Port + ":" + Namespace + ":" + User + ":" + Password; }
+    }
+    public sealed class IRISConnection {
+        public string ConnectionString;
+        public void Open() {
+            if (ConnectionString != "fixture.invalid:51773:POS:demo:synthetic-secret") throw new System.Exception(ConnectionString);
+        }
+        public IRISConnection CreateCommand() { return this; }
+        public string CommandText;
+        public int CommandTimeout;
+        public class Parameter { public string Value; }
+        public Parameter CreateParameter() { return new Parameter(); }
+        public System.Collections.Generic.List<Parameter> Parameters = new System.Collections.Generic.List<Parameter>();
+        private int index = -1;
+        private string[] rows;
+        public IRISConnection ExecuteReader() {
+            if (Parameters.Count == 2 && CommandText == "SELECT DISTINCT KASSA FROM NT.KassenDev WHERE ipadresse IN (?,?)" &&
+                Parameters[0].Value == "192.0.2.11" && Parameters[1].Value == "2001:db8::1") {
+                rows = new[] { "3" };
+                return this;
+            }
+            if (CommandText != "SELECT DISTINCT KASSA FROM NT.KassenDev WHERE ipadresse IN (?)" || Parameters.Count != 1)
+                throw new System.Exception("Unexpected query");
+            rows = Parameters[0].Value == "192.0.2.10" ? new[] { "10","7","2","1","2","", "RK7" } : new string[0];
+            return this;
+        }
+        public bool Read() { return ++index < rows.Length; }
+        public string GetValue(int column) { return rows[index]; }
+        public void Dispose() {}
+    }
 }
 '@
     CompileFixture $binding @'
@@ -64,6 +104,26 @@ namespace InterSystems.Data.IRISTypes {
     $absent = Join-Path $fixture 'absent-provider'
     try { InitializeSoftwareDatabaseProvider @($absent) | Out-Null } catch { $message = $_.Exception.Message }
     Assert ($message.Contains($absent) -and $message.Contains('Keine Client-DLL')) 'an installation without provider DLLs reports the searched paths'
+    function TestLocalSession { return $false }
+    function InvokeWorkerCommand { param($Session,$ScriptBlock,$ArgumentList,$ErrorAction) & $ScriptBlock @ArgumentList }
+    function Get-CimInstance {
+        [pscustomobject]@{ Name='novacom pos updateservice'; PathName='"' + (Join-Path $bin 'update.exe') + '"' }
+    }
+    $ini = Join-Path (Split-Path $bin -Parent) 'novacom.ini'
+    $request = [pscustomobject]@{ Host='192.0.2.10'; DatabaseProviderDirectory=$valid }
+    $pos = [pscustomobject]@{ Kind='pos'; InstallLocation=''; ExecutablePath='' }
+    $settings = "[NOVACOM]`r`nSYSTEM=IRIS`r`nSERVER=cn_iptcp:fixture.invalid[51773]:POS`r`nUSER=demo`r`nPW=synthetic-secret`r`nSSL=0"
+    [IO.File]::WriteAllText($ini, $settings)
+    $result = InvokePosRegisterLookup $null $request @($pos)
+    Assert ($result.Rk -eq 'RK1,RK2,RK7,RK10') "scan uses POS INI server, port, namespace and target IP, returning distinct sorted registers ($($result.RkHint))"
+    $request.Host = '192.0.2.11'
+    $result = InvokePosRegisterLookup $null $request @($pos)
+    Assert (!$result.Rk -and $result.RkHint.Contains('192.0.2.11')) 'unmatched address produces an empty RK cell'
+    $result = GetPosRegisters @('192.0.2.11','2001:db8::1') @() ([IO.File]::ReadAllBytes($client))
+    Assert ($result.Rk -eq 'RK3') 'a hostname with multiple addresses uses separate SQL parameters and supports a single match'
+    [IO.File]::WriteAllText($ini, $settings.Replace('51773','1972'))
+    $result = InvokePosRegisterLookup $null $request @($pos)
+    Assert (!$result.Rk -and $result.RkHint.Contains('IRIS-Verbindung') -and ($result | ConvertTo-Json) -notmatch 'synthetic-secret') 'connection errors remain isolated and never disclose the INI credentials'
     Write-Host 'PASS provider loading tests completed without database connections, installed application DLLs or service changes'
 } finally {
     if ($fixture.StartsWith([IO.Path]::GetFullPath($TestArtifactsRoot).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {

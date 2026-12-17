@@ -185,6 +185,8 @@ public sealed class WorkerResult
     public bool Changed { get; set; }
     public bool Skipped { get; set; }
     public bool? DotNet48Installed { get; set; }
+    public string Rk { get; set; } = "";
+    public string RkHint { get; set; } = "";
     public string PosVersion { get; set; } = "";
     public string NtcVersion { get; set; } = "";
     public bool RebootRequired { get; set; }
@@ -315,6 +317,13 @@ public sealed class WorkerRunner : IWorkerRunner
             ct.ThrowIfCancellationRequested();
             if (request.Action is "publish-msi-packages" or "import-servicepacks")
                 request.DatabaseProviderDirectory = irisProvider.EnsureExtracted();
+            if (request.Action == "scan")
+            {
+                // Missing optional RK lookup support must not prevent software inventory.
+                try { request.DatabaseProviderDirectory = irisProvider.EnsureExtracted(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                { request.DatabaseProviderDirectory = ""; }
+            }
             ct.ThrowIfCancellationRequested();
             if (!process.Start()) throw new InvalidOperationException("Windows PowerShell konnte nicht gestartet werden.");
             process.BeginOutputReadLine();

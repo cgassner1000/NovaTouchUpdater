@@ -35,7 +35,9 @@ internal static partial class Program
                 ContextMenuStrip menu = Field<ContextMenuStrip>(form, "hostColumnsMenu");
                 ToolStripMenuItem Choice(string name) => (ToolStripMenuItem)menu.Items[name]!;
                 Settle();
-                Assert(Visible().SequenceEqual(HostColumnSettings.Defaults) && !table.Columns["ksm"].Visible && !table.Columns["ntv"].Visible &&
+                Assert(Visible().SequenceEqual(HostColumnSettings.Defaults) && !table.Columns["dotnet48"].Visible &&
+                    table.Columns["rk"].Visible && table.Columns["rk"].DisplayIndex == table.Columns["hostname"].DisplayIndex + 1 &&
+                    !table.Columns["ksm"].Visible && !table.Columns["ntv"].Visible &&
                     menu.Items["include"] is null && menu.Items.OfType<ToolStripMenuItem>().Count(item => item.Tag is string) == table.Columns.Count - 1,
                     "defaults retain the original view and the fixed selection column has no context-menu choice");
                 Choice("dotnet48").PerformClick();
@@ -43,15 +45,15 @@ internal static partial class Program
                 Choice("ntv").PerformClick();
                 Choice("oman").PerformClick();
                 Settle();
-                Assert(!table.Columns["dotnet48"].Visible && table.Columns["ksm"].Visible && table.Columns["ntv"].Visible && table.Columns["oman"].Visible &&
+                Assert(table.Columns["dotnet48"].Visible && table.Columns["ksm"].Visible && table.Columns["ntv"].Visible && table.Columns["oman"].Visible &&
                     AppConfigStore.Load(paths.ConfigFile).Settings.VisibleHostColumns!.SequenceEqual(Visible()),
-                    "right-click choices immediately save hidden .NET and visible optional columns without the configuration button");
+                    "right-click choices immediately save .NET and other optional columns");
                 using (var document = JsonDocument.Parse(File.ReadAllText(paths.ConfigFile)))
                     Assert(document.RootElement.GetProperty("EncryptedPassword").GetString() == credential &&
                         document.RootElement.GetProperty("Username").GetString() == "auto-saved-user" && document.RootElement.GetProperty("Hosts")[0].GetString() == "SAVED.invalid" &&
                         document.RootElement.GetProperty("FutureSetting").GetString() == "preserve",
                         "column clicks retain automatically saved credentials, hosts and unknown settings");
-                var inventory = new WorkerResult { Success = true, PosVersion = "1.2.3", NtcVersion = "1.2.3",
+                var inventory = new WorkerResult { Success = true, PosVersion = "1.2.3", NtcVersion = "1.2.3", Rk = "RK1,RK2,RK7",
                     Services = [new ServiceInfo { Kind = "payment", ProductVersion = "2026.4.9785.14868" },
                         new ServiceInfo { Kind = "serversuite", Name = "nt3_server_suite_USER", ProductVersion = "2026.4.9809.25670",
                             KsmVersion = "2026.4.9785.14868", KsmInstallDir = @"C:\Suite\apps\nt3-kitchen-display" }],
@@ -59,6 +61,7 @@ internal static partial class Program
                         new InstalledProgramInfo { Kind = "oman", DisplayName = "NovaTouch Orderman SOL", Version = "2026.4.9800.12345" }] };
                 Call(form, "ReadScanInventory", host, JsonSerializer.Deserialize<WorkerResult>(JsonSerializer.Serialize(inventory))!);
                 Call(form, "PaintRow", host); Settle();
+                Assert(host.Row!.Cells["rk"].Value?.ToString() == inventory.Rk, "show all matching registers in the host row");
                 Assert(host.NtvVersion == "2026.4.9785.14868" && host.KsmVersion == "2026.4.9785.14868" &&
                     host.Row!.Cells["ntv"].Value?.ToString() == host.NtvVersion && host.Row.Cells["ksm"].Value?.ToString() == host.KsmVersion &&
                     host.Row.Cells["ksm"].ToolTipText.Contains("nt3_server_suite_USER") && host.Row.Cells["ntv"].ToolTipText.Contains("NovaTouch Voucher"),
@@ -75,6 +78,7 @@ internal static partial class Program
                 Assert(table.Columns["ksm"].Width > shortKsm && table.HorizontalScrollingOffset == 0, "multiple KSM versions grow dynamically without horizontal scrolling");
 
                 Call(form, "ReadScanInventory", host, new WorkerResult { Success = true, PosVersion = "Nicht installiert", NtcVersion = "Nicht installiert" });
+                Assert(host.Rk == "", "a scan without POS clears old register numbers");
                 Assert(host.NtvVersion == "Nicht installiert", "missing Voucher entries are shown as not installed after a completed software inventory");
                 Call(form, "ReadScanInventory", host, new WorkerResult());
                 Assert(host.NtvVersion == "–", "an unavailable software inventory cannot claim that Voucher is uninstalled");
@@ -113,12 +117,12 @@ internal static partial class Program
                         "loading old preferences restores the fixed selection column without exposing hidden data columns");
                 }
                 Choice("restoreDefaultHostColumns").PerformClick(); Settle();
-                Assert(Visible().SequenceEqual(HostColumnSettings.Defaults), "the context-menu reset restores the original view including .NET and persists it");
+                Assert(Visible().SequenceEqual(HostColumnSettings.Defaults), "reset restores RK and hides .NET");
                 string? error = null;
                 SetField(form, "showHostColumnSaveError", new Action<string>(message => error = message));
                 byte[] original = File.ReadAllBytes(paths.ConfigFile);
                 using (File.Open(paths.ConfigFile, FileMode.Open, FileAccess.Read, FileShare.Read)) Choice("dotnet48").PerformClick();
-                Assert(error is not null && !table.Columns["dotnet48"].Visible && File.ReadAllBytes(paths.ConfigFile).SequenceEqual(original),
+                Assert(error is not null && table.Columns["dotnet48"].Visible && File.ReadAllBytes(paths.ConfigFile).SequenceEqual(original),
                     "an unavailable config retains the current-session choice, preserves stored settings and reports persistence failure");
                 Choice("restoreDefaultHostColumns").PerformClick();
                 Choice("ksm").PerformClick(); Choice("ntv").PerformClick();

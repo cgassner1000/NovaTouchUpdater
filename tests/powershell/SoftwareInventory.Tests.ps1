@@ -20,7 +20,7 @@ function ReadInventory {
 '@
 $source = $source.Remove($inventory.Extent.StartOffset, $inventory.Extent.EndOffset - $inventory.Extent.StartOffset).Insert($inventory.Extent.StartOffset, $mockInventory)
 $source = $source.Replace('$requestLine = [Console]::In.ReadLine()', '$requestLine = $script:requestJson').Replace('exit 0', 'return').Replace('exit 1', 'return')
-$worker = [scriptblock]::Create($source)
+$worker = [scriptblock]::Create([IO.File]::ReadAllText((Join-Path $TestScriptsRoot 'SoftwareDatabase.ps1')) + [Environment]::NewLine + $source)
 
 $frameworkPath = 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full'
 $framework32Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\NET Framework Setup\NDP\v4\Full'
@@ -73,7 +73,7 @@ function ScanCase($name, [scriptblock]$setup, $expectedFramework, $expectedPos, 
     $script:noServices = $false
     $script:serviceKinds = @('payment')
     $script:unreadablePath = ''
-    $script:requestJson = '{"Action":"scan","Host":"example.invalid","UseSsl":false,"Username":"","Password":""}'
+    $script:requestJson = '{"Action":"scan","Host":"192.0.2.10","UseSsl":false,"Username":"","Password":"","DatabaseProviderDirectory":""}'
     & $setup
     $writer = [IO.StringWriter]::new()
     $original = [Console]::Out
@@ -85,6 +85,7 @@ function ScanCase($name, [scriptblock]$setup, $expectedFramework, $expectedPos, 
     $result = $results[0]
     Assert ($result.Success -eq $success) "$name unexpected scan status: $($result | ConvertTo-Json -Compress)"
     if ($success) {
+        Assert ($result.Rk -eq '' -and [bool]$result.RkHint -eq ($expectedPos -ne 'Nicht installiert')) "$name only POS hosts attempt the optional register lookup"
         Assert ((@($result.Services | ForEach-Object { $_.Kind } | Sort-Object) -join ',') -ceq (($expectedKinds | Sort-Object) -join ',')) "$name must preserve all installed services and allow absent ones"
         Assert ($null -eq $result.PSObject.Properties['Error'] -or [string]::IsNullOrWhiteSpace($result.Error)) "$name must not report missing optional services as an error"
     }

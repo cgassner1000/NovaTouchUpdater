@@ -9,7 +9,11 @@ public sealed partial class MainForm
         for (int attempt = 1; !host.Scanned && attempt <= 3; attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            Mark(host, h => { h.Attempt = attempt; h.Result = "Läuft"; h.Error = ""; h.Phase = "Prüfung vor Update"; h.DotNet48Installed = null; h.PosVersion = "–"; });
+            Mark(host, h =>
+            {
+                h.Attempt = attempt; h.Result = "Läuft"; h.Error = ""; h.Phase = "Prüfung vor Update";
+                h.DotNet48Installed = null; h.PosVersion = "–"; h.Rk = h.RkHint = "";
+            });
             WorkerResult result = host.IsLocal ? new() { Success = true } : await DoWorkerAsync(host, "probe", ct);
             if (result.Success)
             {
