@@ -182,7 +182,7 @@ function GetPosRegisters([string[]]$Addresses, [string[]]$Locations, [byte[]]$Dr
         $result.RkHint = 'NT.KassenDev konnte nicht abgefragt werden.'
         $numbers = @(ReadPosRegisters $connection $Addresses | Sort-Object -Unique |
             Sort-Object { if ($_ -match '^\d+$') { [decimal]$_ } else { [decimal]::MaxValue } }, { $_ })
-        $result.Rk = ($numbers | ForEach-Object { 'RK' + $_ }) -join ','
+        $result.Rk = ($numbers | ForEach-Object { 'RK' + $_ }) -join ', '
         $result.RkHint = if ($numbers.Count) { '' } else { 'Keine Kassa für ' + ($Addresses -join ', ') + ' gefunden.' }
     } catch { return $result }
     finally { if ($null -ne $connection) { $connection.Dispose() } }

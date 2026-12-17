@@ -87,8 +87,8 @@ internal static partial class Program
                 }
                 Assert(selected.SequenceEqual(Field<List<HostState>>(form, "hosts").Select(host => host.IsSelected)), "right-clicking the selection cell does not change any checkbox");
                 Assert(rowMenu.Items.OfType<ToolStripMenuItem>().Where(item => item.Available).Select(item => item.Text).SequenceEqual(new[]
-                    { "Update", "Explorer öffnen", "Eingabeaufforderung", "Collect Logs", "VNC Fernwartung starten", "NovaTouch POS neustarten", "Nt.Payment neustarten", "Nt.Fiskal neustarten", "NT3.Server.Suite neustarten", "Client entfernen" }) &&
-                    rowMenu.Items.OfType<ToolStripSeparator>().Count() == 3, "host actions have the requested order and separators");
+                    { "VNC Fernwartung starten", "Update", "Explorer öffnen", "Eingabeaufforderung", "Collect Logs", "NovaTouch POS neustarten", "Nt.Payment neustarten", "Nt.Fiskal neustarten", "NT3.Server.Suite neustarten", "Client entfernen" }) &&
+                    rowMenu.Items.OfType<ToolStripSeparator>().Count(item => item.Available) == 3, "host actions have the requested order and separators");
                 int collectIndex = rowMenu.Items.IndexOfKey("hostCollectLogs");
                 Assert(rowMenu.Items[collectIndex - 1] is ToolStripSeparator && rowMenu.Items[collectIndex + 1] is ToolStripSeparator,
                     "Collect Logs sits in its own section directly after the command prompt");
@@ -114,8 +114,10 @@ internal static partial class Program
                 Call(form, "PrepareHostActionsMenu", remote[0]);
                 var targets = new List<string>();
                 SetField(form, "launchHostVnc", new Action<string>(targets.Add));
-                Assert(rowMenu.Items.IndexOfKey("hostVnc") == rowMenu.Items.IndexOfKey("hostWinRm") + 1 &&
-                    rowMenu.Items["hostVnc"]!.Available, "VNC is directly below WinRM configuration");
+                Assert(rowMenu.Items[0].Name == "hostVnc" && rowMenu.Items[0].Available && rowMenu.Items[1].Name == "hostUpdate",
+                    "VNC is the first action before Update");
+                Assert(rowMenu.Items[rowMenu.Items.IndexOfKey("hostWinRm") + 1] is ToolStripSeparator { Available: true },
+                    "a visible separator follows WinRM configuration");
                 rowMenu.Items["hostVnc"]!.PerformClick();
                 Assert(targets.SequenceEqual([remote[0].Host]), "VNC opens only the clicked host even without WinRM");
                 rowMenu.Items["hostUpdate"]!.PerformClick(); rowMenu.Items["hostCommand"]!.PerformClick();

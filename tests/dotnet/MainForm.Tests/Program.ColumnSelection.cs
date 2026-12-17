@@ -53,7 +53,7 @@ internal static partial class Program
                         document.RootElement.GetProperty("Username").GetString() == "auto-saved-user" && document.RootElement.GetProperty("Hosts")[0].GetString() == "SAVED.invalid" &&
                         document.RootElement.GetProperty("FutureSetting").GetString() == "preserve",
                         "column clicks retain automatically saved credentials, hosts and unknown settings");
-                var inventory = new WorkerResult { Success = true, PosVersion = "1.2.3", NtcVersion = "1.2.3", Rk = "RK1,RK2,RK7",
+                var inventory = new WorkerResult { Success = true, PosVersion = "1.2.3", NtcVersion = "1.2.3", Rk = "RK1, RK2, RK7",
                     Services = [new ServiceInfo { Kind = "payment", ProductVersion = "2026.4.9785.14868" },
                         new ServiceInfo { Kind = "serversuite", Name = "nt3_server_suite_USER", ProductVersion = "2026.4.9809.25670",
                             KsmVersion = "2026.4.9785.14868", KsmInstallDir = @"C:\Suite\apps\nt3-kitchen-display" }],

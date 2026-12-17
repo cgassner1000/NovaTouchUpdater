@@ -17,6 +17,7 @@ public sealed partial class MainForm
     private void ConfigureHostActionsMenu()
     {
         hostActionsMenu.Font = Font;
+        Add("hostVnc", "VNC Fernwartung starten", OpenHostVnc);
         Add("hostUpdate", "Update", async host => await UpdateSingleHostAsync(host));
         Add("hostExplorer", "Explorer öffnen", host => { OpenHostExplorer(host); return Task.CompletedTask; });
         Add("hostCommand", "Eingabeaufforderung", ShowHostCommandAsync);
@@ -25,7 +26,7 @@ public sealed partial class MainForm
         hostActionsMenu.Items.Add(new ToolStripSeparator());
         Add("hostConnect", "Connect", CheckRemoteHostConnectionAsync);
         Add("hostWinRm", "WinRM konfigurieren", host => { ShowWinRmConfiguration([host], [host.Host], allowUnconfirmedClientSetup: true); return Task.CompletedTask; });
-        Add("hostVnc", "VNC Fernwartung starten", OpenHostVnc);
+        hostActionsMenu.Items.Add(new ToolStripSeparator { Name = "hostWinRmSeparator" });
         Add("hostRestartPos", "NovaTouch POS neustarten", host => RunHostActionsAsync([host], false, true, false, false, false));
         Add("hostRestartPayment", "Nt.Payment neustarten", host => RestartHostServiceAsync(host, UpdateComponents.Payment));
         Add("hostRestartFiscal", "Nt.Fiskal neustarten", host => RestartHostServiceAsync(host, UpdateComponents.Fiscal));
@@ -56,6 +57,7 @@ public sealed partial class MainForm
         bool idle = CanStartHostScan && hostActionTask.IsCompleted && hosts.Contains(host);
         foreach (ToolStripItem item in hostActionsMenu.Items) item.Enabled = idle;
         bool connectionActions = !HasHostConnection(host);
+        hostActionsMenu.Items["hostWinRmSeparator"]!.Visible = connectionActions;
         hostActionsMenu.Items["hostConnect"]!.Visible = hostActionsMenu.Items["hostWinRm"]!.Visible = connectionActions;
         hostActionsMenu.Items["hostVnc"]!.Visible = !host.IsLocal;
         hostActionsMenu.Items["hostConnect"]!.ToolTipText = "Nur die WinRM-Verbindung dieses Clients erneut prüfen.";

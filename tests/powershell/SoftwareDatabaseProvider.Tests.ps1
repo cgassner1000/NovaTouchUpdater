@@ -115,7 +115,7 @@ namespace InterSystems.Data.IRISTypes {
     $settings = "[NOVACOM]`r`nSYSTEM=IRIS`r`nSERVER=cn_iptcp:fixture.invalid[51773]:POS`r`nUSER=demo`r`nPW=synthetic-secret`r`nSSL=0"
     [IO.File]::WriteAllText($ini, $settings)
     $result = InvokePosRegisterLookup $null $request @($pos)
-    Assert ($result.Rk -eq 'RK1,RK2,RK7,RK10') "scan uses POS INI server, port, namespace and target IP, returning distinct sorted registers ($($result.RkHint))"
+    Assert ($result.Rk -eq 'RK1, RK2, RK7, RK10') "scan uses POS INI server, port, namespace and target IP, returning distinct sorted registers ($($result.RkHint))"
     $request.Host = '192.0.2.11'
     $result = InvokePosRegisterLookup $null $request @($pos)
     Assert (!$result.Rk -and $result.RkHint.Contains('192.0.2.11')) 'unmatched address produces an empty RK cell'
