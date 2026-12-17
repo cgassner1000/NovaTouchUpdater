@@ -28,7 +28,6 @@ internal sealed class WinRmTestForm : Form
     private string certificateTrustWarning = "";
     private readonly Dictionary<string, WinRmClientCertificate> clientCertificates = new(StringComparer.OrdinalIgnoreCase);
     private Action<string> copyText = Clipboard.SetText;
-    private Func<string, System.Net.IPAddress[]> resolveUpdaterAddresses = WinRmClientSetup.ResolveUpdaterAddresses;
     private Action<string>? showConfigurationError = null;
     private Func<IWorkerRunner> createRunner = () => new WorkerRunner("NovaTouchUpdater.WinRmWorker.ps1");
     private Func<WinRmCertificateAuthority, bool> isAuthorityTrusted = authority => authority.IsTrusted();
@@ -85,7 +84,7 @@ internal sealed class WinRmTestForm : Form
         certificateTools.Controls.AddRange([chooseCertificate, defaultCertificate, trustCertificate, certificateStatus]);
         layout.Controls.Add(certificateTools, 0, 1);
         layout.Controls.Add(new Label { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 5, 3, 5),
-            Text = $"Einzeiler kopieren und auf dem Client als Administrator ausführen. Er schaltet andere WinRM-Zugänge zuerst ab und richtet {protocol} samt Firewallregeln ein. Danach erneut prüfen." }, 0, 2);
+            Text = $"Einzeiler auf dem Client als Administrator ausführen. Er aktiviert nur {protocol} und gibt lokalen Administratoren bei Netzwerkzugriffen systemweit volle Rechte. Danach erneut prüfen." }, 0, 2);
         localStatus.Text = "Lokales WinRM vorbereiten und bei Bedarf starten …";
         localStatus.Margin = new Padding(3, 8, 3, 10);
         layout.Controls.Add(localStatus, 0, 3);
@@ -373,8 +372,6 @@ internal sealed class WinRmTestForm : Form
         {
             PrepareCertificateTrust();
             string host = diagnostics[rowIndex].Host;
-            var sources = await Task.Run(() => resolveUpdaterAddresses(host));
-            if (IsDisposed) return;
             WinRmClientCertificate? certificate = null;
             if (useHttps && !clientCertificates.TryGetValue(host, out certificate))
             {
@@ -383,7 +380,7 @@ internal sealed class WinRmTestForm : Form
                 if (IsDisposed) { certificate.Dispose(); return; }
                 clientCertificates.Add(host, certificate);
             }
-            copyText(WinRmClientSetup.CreateCommand(host, useHttps, httpsPort, sources, certificate));
+            copyText(WinRmClientSetup.CreateCommand(host, useHttps, httpsPort, certificate));
             row.Cells["clientSetup"].Value = WinRmSetupState.Copied;
             row.Cells["clientSetup"].ToolTipText = "Kopiert. Auf " + host + " in einer PowerShell als Administrator ausführen; danach erneut prüfen.";
             localStatus.Text = host + ": " + (useHttps ? "HTTPS" : "HTTP / 5985") + "-Einzeiler kopiert. Auf diesem Client als Administrator ausführen.";
