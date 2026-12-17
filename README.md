@@ -437,6 +437,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\powershell\UploadD
 
 **Lokal** benötigt kein WinRM. Für entfernte Zielhosts wird weiterhin WinRM verwendet. Andere Remote-Transporte sind nicht implementiert.
 
+## VNC-Fernwartung
+
+Ein Rechtsklick auf einen Remote-Host öffnet das Menü mit **VNC Fernwartung starten**. Der Eintrag steht direkt unter **WinRM konfigurieren**, wenn diese Aktion sichtbar ist. Die Fernwartung funktioniert unabhängig vom WinRM-Status. Der Updater sucht in den Windows-Programmordnern zuerst nach TightVNC Viewer und danach nach RealVNC Viewer. Er übergibt dem ersten gefundenen Viewer nur den Hostnamen oder die IP-Adresse der angeklickten Zeile. Die Anmeldung erfolgt im Viewer.
+
 ## Dynamische Spaltenbreiten
 
 Ein Rechtsklick auf eine **leere Tabellenfläche** bietet **Remote Client hinzufügen**. Das kleine Eingabefenster übernimmt genau einen Hostnamen oder eine IP-Adresse; die Hostliste wird automatisch gespeichert und anschließend nur die WinRM-Verbindung dieses Clients geprüft. Vorhandene Einträge werden ohne Beachtung der Groß-/Kleinschreibung wiederverwendet. Im Modus **Lokal** wechselt die Ansicht auf **Lokal & Remote**, damit der hinzugefügte Client sichtbar ist. Bei nicht verbundenen Remote-Hosts enthält das Zeilenmenü **Connect** und **WinRM konfigurieren**. **Connect** prüft ausschließlich die Verbindung dieses Hosts und erhält dessen Update-Ergebnisse und die Checkbox-Auswahl. **WinRM konfigurieren** öffnet den bestehenden Dialog für genau diesen Client mit HTTP-/HTTPS-Einstellungen, Zertifikaten und Kopiersymbol samt Haken nach erfolgreichem Kopieren. Im Einzel-Host-Dialog ist der Einrichtungscode auch nach einer fehlgeschlagenen lokalen WinRM-Vorbereitung verfügbar; der Code wird auf dem Client als Administrator ausgeführt.

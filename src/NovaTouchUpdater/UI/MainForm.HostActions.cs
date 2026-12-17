@@ -12,6 +12,7 @@ public sealed partial class MainForm
     private Action<string, string>? showHostCommandReport = null;
     private Func<HostConsoleOptions, CancellationToken, Task<bool>> openHostConsole = (options, ct) => HostConsole.OpenAsync(options, ct);
     private Action<ProcessStartInfo> launchHostExplorer = start => { using var process = Process.Start(start); };
+    private Action<string> launchHostVnc = HostVnc.Open;
 
     private void ConfigureHostActionsMenu()
     {
@@ -24,6 +25,7 @@ public sealed partial class MainForm
         hostActionsMenu.Items.Add(new ToolStripSeparator());
         Add("hostConnect", "Connect", CheckRemoteHostConnectionAsync);
         Add("hostWinRm", "WinRM konfigurieren", host => { ShowWinRmConfiguration([host], [host.Host], allowUnconfirmedClientSetup: true); return Task.CompletedTask; });
+        Add("hostVnc", "VNC Fernwartung starten", OpenHostVnc);
         Add("hostRestartPos", "NovaTouch POS neustarten", host => RunHostActionsAsync([host], false, true, false, false, false));
         Add("hostRestartPayment", "Nt.Payment neustarten", host => RestartHostServiceAsync(host, UpdateComponents.Payment));
         Add("hostRestartFiscal", "Nt.Fiskal neustarten", host => RestartHostServiceAsync(host, UpdateComponents.Fiscal));
@@ -55,6 +57,7 @@ public sealed partial class MainForm
         foreach (ToolStripItem item in hostActionsMenu.Items) item.Enabled = idle;
         bool connectionActions = !HasHostConnection(host);
         hostActionsMenu.Items["hostConnect"]!.Visible = hostActionsMenu.Items["hostWinRm"]!.Visible = connectionActions;
+        hostActionsMenu.Items["hostVnc"]!.Visible = !host.IsLocal;
         hostActionsMenu.Items["hostConnect"]!.ToolTipText = "Nur die WinRM-Verbindung dieses Clients erneut prüfen.";
         hostActionsMenu.Items["hostUpdate"]!.Enabled = hostActionsMenu.Items["hostCommand"]!.Enabled = idle && !IsUnreachableRemoteHost(host);
         hostActionsMenu.Items["hostCollectLogs"]!.Enabled = idle && !IsUnreachableRemoteHost(host);
@@ -105,6 +108,22 @@ public sealed partial class MainForm
     {
         if (!CanStartHostScan || host.IsLocal || !hosts.Contains(host)) return;
         ApplyRemoteHosts(hosts.Where(candidate => !candidate.IsLocal && candidate != host).Select(candidate => candidate.Host).ToArray(), "Hostliste");
+    }
+
+    private Task OpenHostVnc(HostState host)
+    {
+        if (host.IsLocal) return Task.CompletedTask;
+        try
+        {
+            launchHostVnc(host.Host);
+            Log(host.Host, "VNC Viewer gestartet.");
+        }
+        catch (Exception ex)
+        {
+            Log(host.Host, "VNC-Start fehlgeschlagen: " + ex.Message);
+            AppMessageBox.Show(this, ex.Message, "VNC Fernwartung starten", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        return Task.CompletedTask;
     }
 
     private void OpenHostExplorer(HostState host)

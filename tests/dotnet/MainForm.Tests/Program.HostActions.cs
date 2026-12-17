@@ -10,6 +10,16 @@ internal static partial class Program
         var paths = new AppDataPaths(root);
         try
         {
+            string tight = HostVnc.FindViewer(_ => true);
+            string real = HostVnc.FindViewer(path => Path.GetFileName(path) == "vncviewer.exe");
+            Assert(tight.EndsWith(@"TightVNC\tvnviewer.exe") && real.EndsWith(@"RealVNC\VNC Viewer\vncviewer.exe"),
+                "prefer TightVNC and select RealVNC automatically when only RealVNC exists");
+            foreach (string viewer in new[] { tight, real })
+            {
+                var start = HostVnc.CreateStartInfo(viewer, "POS01.example.invalid");
+                Assert(start.FileName == viewer && !start.UseShellExecute && start.ArgumentList.Single() == "POS01.example.invalid",
+                    "launch the selected viewer directly with only the target host");
+            }
             foreach ((string host, string server) in new[] { ("10.1.80.11", "10.1.80.11"), ("PC_A.invalid", "PC_A.invalid"),
                 ("2001:db8::1", "2001-db8--1.ipv6-literal.net"), ("fe80::1%12", "fe80--1s12.ipv6-literal.net") })
                 Assert(HostExplorer.CreateStartInfo(new() { Host = host }).ArgumentList.Single() == @"\\" + server + @"\C$",
@@ -77,7 +87,7 @@ internal static partial class Program
                 }
                 Assert(selected.SequenceEqual(Field<List<HostState>>(form, "hosts").Select(host => host.IsSelected)), "right-clicking the selection cell does not change any checkbox");
                 Assert(rowMenu.Items.OfType<ToolStripMenuItem>().Where(item => item.Available).Select(item => item.Text).SequenceEqual(new[]
-                    { "Update", "Explorer öffnen", "Eingabeaufforderung", "Collect Logs", "NovaTouch POS neustarten", "Nt.Payment neustarten", "Nt.Fiskal neustarten", "NT3.Server.Suite neustarten", "Client entfernen" }) &&
+                    { "Update", "Explorer öffnen", "Eingabeaufforderung", "Collect Logs", "VNC Fernwartung starten", "NovaTouch POS neustarten", "Nt.Payment neustarten", "Nt.Fiskal neustarten", "NT3.Server.Suite neustarten", "Client entfernen" }) &&
                     rowMenu.Items.OfType<ToolStripSeparator>().Count() == 3, "host actions have the requested order and separators");
                 int collectIndex = rowMenu.Items.IndexOfKey("hostCollectLogs");
                 Assert(rowMenu.Items[collectIndex - 1] is ToolStripSeparator && rowMenu.Items[collectIndex + 1] is ToolStripSeparator,
@@ -102,6 +112,12 @@ internal static partial class Program
 
                 remote[0].Connection = "Nicht erreichbar";
                 Call(form, "PrepareHostActionsMenu", remote[0]);
+                var targets = new List<string>();
+                SetField(form, "launchHostVnc", new Action<string>(targets.Add));
+                Assert(rowMenu.Items.IndexOfKey("hostVnc") == rowMenu.Items.IndexOfKey("hostWinRm") + 1 &&
+                    rowMenu.Items["hostVnc"]!.Available, "VNC is directly below WinRM configuration");
+                rowMenu.Items["hostVnc"]!.PerformClick();
+                Assert(targets.SequenceEqual([remote[0].Host]), "VNC opens only the clicked host even without WinRM");
                 rowMenu.Items["hostUpdate"]!.PerformClick(); rowMenu.Items["hostCommand"]!.PerformClick();
                 Assert(!rowMenu.Items["hostUpdate"]!.Enabled && !rowMenu.Items["hostCommand"]!.Enabled && rowMenu.Items["hostRemove"]!.Enabled &&
                     updates.Requests.Count == 0 && commands.Requests.Count == 0 && consoles.Count == 0,
@@ -129,6 +145,7 @@ internal static partial class Program
                 rowMenu.Close();
                 local.Connection = "Nicht erreichbar";
                 Call(form, "PrepareHostActionsMenu", local);
+                Assert(!rowMenu.Items["hostVnc"]!.Available, "local row hides VNC");
                 Assert(rowMenu.Items["hostUpdate"]!.Enabled && rowMenu.Items["hostCommand"]!.Enabled && rowMenu.Items["hostExplorer"]!.Enabled && !rowMenu.Items["hostConnect"]!.Available, "local actions do not depend on a WinRM connection");
                 local.Connection = "Lokal";
 
