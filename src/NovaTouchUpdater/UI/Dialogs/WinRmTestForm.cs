@@ -28,6 +28,7 @@ internal sealed class WinRmTestForm : Form
     private string certificateTrustWarning = "";
     private readonly Dictionary<string, WinRmClientCertificate> clientCertificates = new(StringComparer.OrdinalIgnoreCase);
     private Action<string> copyText = Clipboard.SetText;
+    private Func<string, System.Net.IPAddress[]> resolveUpdaterAddresses = WinRmClientSetup.ResolveUpdaterAddresses;
     private Action<string>? showConfigurationError = null;
     private Func<IWorkerRunner> createRunner = () => new WorkerRunner("NovaTouchUpdater.WinRmWorker.ps1");
     private Func<WinRmCertificateAuthority, bool> isAuthorityTrusted = authority => authority.IsTrusted();
@@ -372,6 +373,8 @@ internal sealed class WinRmTestForm : Form
         {
             PrepareCertificateTrust();
             string host = diagnostics[rowIndex].Host;
+            var sources = await Task.Run(() => resolveUpdaterAddresses(host));
+            if (IsDisposed) return;
             WinRmClientCertificate? certificate = null;
             if (useHttps && !clientCertificates.TryGetValue(host, out certificate))
             {
@@ -380,7 +383,7 @@ internal sealed class WinRmTestForm : Form
                 if (IsDisposed) { certificate.Dispose(); return; }
                 clientCertificates.Add(host, certificate);
             }
-            copyText(WinRmClientSetup.CreateCommand(host, useHttps, httpsPort, certificate));
+            copyText(WinRmClientSetup.CreateCommand(host, useHttps, httpsPort, sources, certificate));
             row.Cells["clientSetup"].Value = WinRmSetupState.Copied;
             row.Cells["clientSetup"].ToolTipText = "Kopiert. Auf " + host + " in einer PowerShell als Administrator ausführen; danach erneut prüfen.";
             localStatus.Text = host + ": " + (useHttps ? "HTTPS" : "HTTP / 5985") + "-Einzeiler kopiert. Auf diesem Client als Administrator ausführen.";

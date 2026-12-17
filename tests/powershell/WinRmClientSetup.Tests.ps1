@@ -152,6 +152,13 @@ function Get-NetFirewallRule {
         foreach ($rule in $script:rules.Values) { if ($rule.Name -like $pattern) { $rule } }
     }
 }
+function Get-NetFirewallAddressFilter {
+    param([Parameter(ValueFromPipeline)]$InputObject)
+    process {
+        if ($script:scenario -eq 'wrong-address') { [pscustomobject]@{ RemoteAddress='LocalSubnet' } }
+        else { $InputObject }
+    }
+}
 function Disable-NetFirewallRule {
     param([Parameter(ValueFromPipeline)]$InputObject)
     process {
@@ -163,10 +170,11 @@ function Write-TestRule($Name,$DisplayName,$Direction,$Action,$Protocol,$LocalPo
     Assert-SetupExclusive
     Assert ($DisplayName.Contains("TCP $LocalPort") -and $DisplayName.Contains($script:transport) -and $Enabled -eq 'True') 'Selected protocol, port and enabled state must be explicit'
     Assert ($LocalPort -eq $script:expectedPort -and $Direction -eq 'Inbound' -and $Action -eq 'Allow' -and $Protocol -eq 'TCP') 'Incorrect firewall protocol or port'
-    if ($Name.EndsWith('-Public')) { Assert ($Profile -eq 'Public' -and $RemoteAddress -eq 'LocalSubnet') 'Public HTTPS access must remain restricted to the local subnet' }
-    else { Assert (($Profile -join ',') -eq 'Domain,Private' -and $RemoteAddress -eq 'Any') 'Domain/private HTTPS must allow routed and NAT connections using Windows standard scope' }
+    if ($Name.EndsWith('-Public')) { Assert ($Profile -eq 'Public') 'Public profile missing' }
+    else { Assert (($Profile -join ',') -eq 'Domain,Private') 'Domain/private profiles missing' }
+    Assert (($RemoteAddress -join ',') -eq 'LocalSubnet,192.0.2.7,2001:db8::8') 'Every profile must include the local subnet and updater addresses'
     $script:calls.Add('firewall')
-    $script:rules[$Name] = [pscustomobject]@{ Name=$Name; Enabled=$Enabled; Direction=$Direction; Action=$Action }
+    $script:rules[$Name] = [pscustomobject]@{ Name=$Name; Enabled=$Enabled; Direction=$Direction; Action=$Action; RemoteAddress=$RemoteAddress }
 }
 function New-NetFirewallRule {
     param($Name,$DisplayName,$Direction,$Action,$Protocol,$LocalPort,$Profile,$RemoteAddress,$Enabled)
@@ -222,7 +230,8 @@ foreach ($transport in @('HTTP','HTTPS')) {
     }
     $adminCheck = 'if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {'
     if ($transport -eq 'HTTPS') { Assert ($original.Contains($adminCheck) -and $original -notmatch '\[Net.Dns\]|GetAllNetworkInterfaces') 'HTTPS must require administration without blocking aliases or NAT addresses through local name lookup' }
-    foreach ($scenario in @('new-listener','existing-listener','default-port','not-admin','address-alias','invalid-certificate','certificate-install-failure','firewall-policy','probe-failure','endpoint-restart','endpoint-failure','late-listener-change','enforced-policy','port-collision','policy-mismatch')) {
+    $updaterIPs = @('192.0.2.7','2001:db8::8')
+    foreach ($scenario in @('new-listener','existing-listener','default-port','not-admin','address-alias','invalid-certificate','certificate-install-failure','firewall-policy','wrong-address','probe-failure','endpoint-restart','endpoint-failure','late-listener-change','enforced-policy','port-collision','policy-mismatch')) {
         $script:policyWritten = $script:policyChecked = $false
         if ($transport -eq 'HTTP' -and $scenario -in @('not-admin','invalid-certificate','certificate-install-failure','address-alias','default-port')) { continue }
         $script:scenario = $scenario; $script:transport = $transport
@@ -267,7 +276,7 @@ foreach ($transport in @('HTTP','HTTPS')) {
             Assert ($failure -and $failure.ToString().Contains($expectedMessage) -and $script:rules["WINRM-$other-In-TCP"].Enabled -eq 'False') "Failure must be reported and the opposite firewall rule must remain disabled ($scenario)"
             Assert-SetupExclusive
         }
-        elseif ($scenario -eq 'firewall-policy') {
+        elseif ($scenario -in @('firewall-policy','wrong-address')) {
             Assert ($failure -and $failure.ToString().Contains('Firewallregel') -and !$script:calls.Contains('test') -and $script:rules["WINRM-$other-In-TCP"].Enabled -eq 'False') 'An inactive selected firewall rule must not restore the opposite protocol'
             Assert-SetupExclusive
         }
