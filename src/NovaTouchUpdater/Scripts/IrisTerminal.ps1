@@ -57,7 +57,7 @@ function InvokeIrisTerminal {
         }
         # Never submit credentials as terminal commands on an OS-authenticated session.
         AnswerPrompt '(?:username|benutzername|benutzer)' '_SYSTEM'
-        AnswerPrompt '(?:password|passwort)' 'SYS'
+        AnswerPrompt '(?:password|passwort|kennwort)' 'SYS'
     }
     # This runspace is private to one worker and one target. Never reconnect a lost transaction.
     $state = $global:NtuIrisSession
@@ -108,6 +108,10 @@ function InvokeIrisTerminal {
     }
     elseif ($failure -lt 0 -and ($start -lt 0 -or $end -lt 0)) { $errorText += 'Keine Abschlussmeldung von IRIS.' }
     if ($start -lt 0) { $text = $text -replace '(?m)^SYS\r?$', '***' }
+    if ($errorText -match '<ROLLFAIL>') {
+        $errorText = $errorText.TrimEnd() + [Environment]::NewLine +
+            'Rollback fehlgeschlagen. Änderungen können trotz $TLEVEL=0 bestehen bleiben. Daten und messages.log der betroffenen IRIS-Instanz prüfen.'
+    }
     [pscustomobject]@{ Success=($failure -lt 0 -and !$errorText.Trim()); Output=$text; Error=$errorText.Trim(); Level=$level }
 }
 

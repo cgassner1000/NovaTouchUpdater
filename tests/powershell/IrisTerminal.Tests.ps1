@@ -15,9 +15,9 @@ class TerminalFixture {
     public static int Main(string[] args) {
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length != 3 || args[0] != "Test" || args[1] != "-U") return 7;
-        Console.Write("Username: ");
+        Console.Write(args[2] == "USER" ? "Benutzername:" : "Username: ");
         if (Console.ReadLine() != "_SYSTEM") return 8;
-        Console.Write("Password: ");
+        Console.Write(args[2] == "USER" ? "Kennwort:" : "Password: ");
         if (Console.ReadLine() != "SYS") return 9;
         Console.Write(args[2] + ">");
         int level = 0;
@@ -37,6 +37,10 @@ class TerminalFixture {
             if (value == "TSTART") { level++; continue; }
             if (value == "TCOMMIT") { level--; continue; }
             if (value == "TROLLBACK") { level=0; continue; }
+            if (value == "rollfail") {
+                Console.WriteLine(id + ":ERROR<ROLLFAIL> 85" + id + ":LEVEL:0:END");
+                return 1;
+            }
             if (value == "W $TLEVEL") { Console.Write(level); continue; }
             if (value == "incomplete") return 1;
             if (value == "stderr") {
@@ -92,6 +96,9 @@ class TerminalFixture {
         if ($results.Count -ne 6) { throw ($results | ConvertTo-Json -Compress) }
         Assert (($results.TransactionLevel -join ',') -eq '1,1,0,1,0,1' -and $results[1].TerminalOutput -eq '1') "separate requests share the same transaction context (local=$local)"
         Assert ([IO.File]::ReadAllText((Join-Path $bin 'logout.txt')) -eq '1') 'closing requests rollback of open transactions before logout'
+        $failure = RunFixture 'iris-terminal' 'USER' 'rollfail' $local
+        Assert (!$failure.Success -and $failure.TransactionLevel -eq 0 -and $failure.Error.StartsWith('<ROLLFAIL> 85') -and
+            $failure.Error.Contains('messages.log')) 'failed rollback at level zero preserves the IRIS error and warns about data integrity'
     }
     $result = RunFixture 'iris-terminal' '%SYS' 'write 1'
     Assert (!$result.Success -and $result.Error -match 'IRIS-Ziel') 'terminal rejects excluded targets before launch'

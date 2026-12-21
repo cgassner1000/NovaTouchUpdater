@@ -17,12 +17,11 @@ internal sealed class IrisTerminalForm : Form
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false, MultiSelect = false,
         SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
     private readonly TextBox command = new() { Name = "objectScript", Multiline = true, AcceptsReturn = true, Dock = DockStyle.Fill,
-        ScrollBars = ScrollBars.Both, WordWrap = false, MaxLength = 0, MinimumSize = new(0, 80), PlaceholderText = "write $namespace, !" };
+        ScrollBars = ScrollBars.Both, WordWrap = false, MaxLength = 0, MinimumSize = new(0, 80) };
     private readonly TextBox details = new() { Name = "irisOutput", Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
         ScrollBars = ScrollBars.Both, WordWrap = false, MinimumSize = new(0, 110) };
     private readonly Label status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label outputTitle = new() { AutoSize = true, Text = "Ausgabe" };
-    private readonly AppButton run = ActionButton("Ausführen", ButtonRole.Primary);
     private readonly AppButton refresh = ActionButton("Ziele neu laden");
     private readonly AppButton all = ActionButton("Alle auswählen");
     private readonly AppButton none = ActionButton("Auswahl aufheben");
@@ -61,7 +60,7 @@ internal sealed class IrisTerminalForm : Form
             grid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = title, FillWeight = weight,
                 ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
         layout.Controls.Add(grid, 0, 1);
-        layout.Controls.Add(new Label { AutoSize = true, Text = "ObjectScript · ↑ / ↓ Verlauf · Die Sitzung bleibt pro Ziel geöffnet. $TLEVEL zeigt offene Transaktionsebenen." }, 0, 2);
+        layout.Controls.Add(new Label { AutoSize = true, Text = "ObjectScript · Enter ausführen · Umschalt+Enter neue Zeile · ↑ / ↓ Verlauf" }, 0, 2);
         command.Font = new Font("Consolas", 10.5F);
         details.Font = command.Font;
         layout.Controls.Add(command, 0, 3);
@@ -70,7 +69,7 @@ internal sealed class IrisTerminalForm : Form
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         var close = ActionButton("Schließen");
         close.DialogResult = DialogResult.Cancel;
-        footer.Controls.AddRange([close, stop, run]);
+        footer.Controls.AddRange([close, stop]);
         layout.Controls.Add(footer, 0, 6);
         Controls.Add(WindowLayout.CreateScrollArea(layout, grid, command, details));
         CancelButton = close;
@@ -79,13 +78,26 @@ internal sealed class IrisTerminalForm : Form
         grid.CellValueChanged += (_, e) => { if (!selecting && e.ColumnIndex == 0) UpdateActions(); };
         grid.ShowCellToolTips = false;
         grid.SelectionChanged += (_, _) => ShowOutput();
-        command.TextChanged += (_, _) => { historyIndex = -1; UpdateActions(); };
+        command.TextChanged += (_, _) => historyIndex = -1;
         command.KeyDown += BrowseHistory;
         all.Click += (_, _) => SelectTargets(true);
         none.Click += (_, _) => SelectTargets(false);
         refresh.Click += async (_, _) => { if (ConfirmCloseSessions()) await LoadTargetsAsync(); };
-        run.Click += async (_, _) => await ExecuteAsync();
-        stop.Click += (_, _) => active?.Cancel();
+        stop.Click += (_, _) =>
+        {
+            if (!ConfirmCloseSessions()) return;
+            CloseSessions();
+            foreach (var row in Targets)
+            {
+                row.Cells["transaction"].Value = "";
+                if (row.Cells["state"].Value is "Erfolgreich" or "Fehler")
+                    row.Cells["state"].Value = "Sitzung beendet";
+            }
+            SelectTargets(false);
+            stop.Enabled = false;
+            status.Text = "Abgebrochen · Für eine neue Sitzung Ziel anhaken.";
+            command.Focus();
+        };
         FormClosing += (_, e) =>
         {
             if (e.CloseReason is CloseReason.UserClosing or CloseReason.None && !ConfirmCloseSessions()) { e.Cancel = true; return; }
@@ -100,6 +112,18 @@ internal sealed class IrisTerminalForm : Form
         UpdateActions();
         WindowLayout.CompleteInitialization(this);
     }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        // Consume Enter before the multiline editor or a dialog button handles it.
+        if (keyData != Keys.Enter || !command.IsHandleCreated || msg.HWnd != command.Handle)
+            return base.ProcessCmdKey(ref msg, keyData);
+
+        SubmitCommand();
+        return true;
+    }
+
+    private async void SubmitCommand() => await ExecuteAsync();
 
     private bool ConfirmCloseSessions() => transactions.Count == 0 ||
         AppMessageBox.Show(this, $"Auf {transactions.Count} Ziel(en) sind Transaktionen offen. Sitzungen beenden und offene Transaktionen zurückrollen?",
@@ -145,11 +169,9 @@ internal sealed class IrisTerminalForm : Form
     {
         bool idle = active is null;
         refresh.Enabled = idle;
-        stop.Enabled = !idle;
+        stop.Enabled = !idle || sessions.Count > 0;
         all.Enabled = none.Enabled = idle && Targets.Any();
         int count = Selected().Length;
-        run.Enabled = idle && count > 0 && !string.IsNullOrWhiteSpace(command.Text);
-        run.Text = count == 0 ? "Ausführen" : $"Ausführen ({count})";
         if (idle) status.Text = $"{count} von {Targets.Count()} Zielen ausgewählt";
     }
 
@@ -165,6 +187,8 @@ internal sealed class IrisTerminalForm : Form
         outputTitle.Text = "Ausgabe · " + string.Join(" / ", row.Cells.Cast<DataGridViewCell>().Skip(1).Take(3)
             .Select(cell => cell.Value?.ToString()).Where(value => !string.IsNullOrEmpty(value)));
         details.Text = row.Cells["result"].Tag as string ?? "";
+        details.Select(details.TextLength, 0);
+        details.ScrollToCaret();
     }
 
     private void SetResult(DataGridViewRow row, string state, string output, bool failed = false)
@@ -172,12 +196,12 @@ internal sealed class IrisTerminalForm : Form
         row.Cells["state"].Value = state;
         row.Cells["state"].Style.ForeColor = failed ? UiTheme.Danger : grid.DefaultCellStyle.ForeColor;
         var cell = row.Cells["result"];
-        cell.Tag = output;
+        if (output.Length > 0) cell.Tag = (cell.Tag as string ?? "") + output;
         cell.Value = (output.Length > 160 ? output[..160] + "…" : output).ReplaceLineEndings(" ");
         if (row.Selected) ShowOutput();
     }
 
-    private async Task<WorkerResult> SendAsync(HostState host, Target? target, CancellationToken ct)
+    private async Task<WorkerResult> SendAsync(HostState host, Target? target, CancellationToken ct, string code = "")
     {
         var request = requestFor(host);
         request.Action = target is null ? "database-inventory" : "iris-terminal";
@@ -185,7 +209,7 @@ internal sealed class IrisTerminalForm : Form
         {
             request.IrisInstance = target.Instance;
             request.IrisNamespace = target.Namespace;
-            request.ObjectScript = command.Text;
+            request.ObjectScript = code;
         }
         try
         {
@@ -250,22 +274,43 @@ internal sealed class IrisTerminalForm : Form
 
     internal async Task ExecuteAsync()
     {
-        if (!run.Enabled || active is not null) return;
+        if (active is not null || string.IsNullOrWhiteSpace(command.Text)) return;
         var rows = Selected();
-        if (history.Count == 0 || history[0] != command.Text)
+        if (rows.Length == 0)
         {
-            history.Insert(0, command.Text);
+            status.Text = "Bitte zuerst ein Ziel anhaken.";
+            return;
+        }
+        string code = command.Text;
+        if (history.Count == 0 || history[0] != code)
+        {
+            history.Insert(0, code);
             if (history.Count > 50) history.RemoveAt(50);
         }
         historyIndex = -1;
         draft = "";
         command.ReadOnly = true;
+        command.Clear();
         using var source = active = new CancellationTokenSource();
         using var slots = new SemaphoreSlim(parallelism);
         UpdateActions();
         int finished = 0, failed = 0;
         status.Text = $"0 von {rows.Length} abgeschlossen";
-        foreach (var row in rows) SetResult(row, "Wartet", "");
+        if (!rows.Any(row => row.Selected))
+        {
+            grid.CurrentCell = rows[0].Cells["server"];
+            rows[0].Selected = true;
+        }
+        foreach (var row in rows)
+        {
+            var target = (Target)row.Tag!;
+            var cell = row.Cells["result"];
+            // Bound scrollback per session, always keeping the latest response in full.
+            string previous = sessions.ContainsKey(target) && cell.Tag is string { Length: <= 65536 } text
+                ? text.TrimEnd('\r', '\n') + Environment.NewLine : "";
+            cell.Tag = $"{previous}{target.Namespace}>{code}{Environment.NewLine}";
+            SetResult(row, "Wartet", "");
+        }
         try
         {
             await Task.WhenAll(rows.Select(async row =>
@@ -277,7 +322,8 @@ internal sealed class IrisTerminalForm : Form
                     started = true;
                     var target = (Target)row.Tag!;
                     SetResult(row, "Läuft", "");
-                    var result = await SendAsync(target.Server, target, source.Token);
+                    var result = await SendAsync(target.Server, target, source.Token, code);
+                    source.Token.ThrowIfCancellationRequested();
                     if (IsDisposed) return;
                     if (result.TransactionLevel is > 0) transactions.Add(target);
                     else transactions.Remove(target);
@@ -285,6 +331,7 @@ internal sealed class IrisTerminalForm : Form
                     row.Cells["transaction"].Style.ForeColor = result.TransactionLevel is > 0 ? UiTheme.Accent : grid.DefaultCellStyle.ForeColor;
                     if (!result.Success) failed++;
                     string output = result.TerminalOutput;
+                    if (result.Success && string.IsNullOrWhiteSpace(output)) output = "OK";
                     if (!result.Success) output += (output.Length == 0 ? "" : Environment.NewLine) + Failure(result);
                     if (result.TransactionLevel is null) output += Environment.NewLine + "Sitzung beendet. Ausführungsstand prüfen und Ziele neu laden.";
                     SetResult(row, result.Success ? "Erfolgreich" : "Fehler", output, !result.Success);
@@ -299,7 +346,7 @@ internal sealed class IrisTerminalForm : Form
                             transactions.Remove((Target)row.Tag!);
                             row.Cells["transaction"].Value = "?";
                         }
-                        SetResult(row, "Abgebrochen", started ? "Sitzung beendet. Ausführungsstand prüfen und Ziele neu laden." : "Nicht gestartet.");
+                        SetResult(row, "Abgebrochen", started ? "Sitzung beendet. Ausführungsstand prüfen." : "Nicht gestartet.");
                     }
                 }
                 finally { if (started) slots.Release(); }
@@ -311,7 +358,6 @@ internal sealed class IrisTerminalForm : Form
             if (!IsDisposed)
             {
                 command.ReadOnly = false;
-                if (finished == rows.Length && failed == 0) command.Clear();
                 UpdateActions();
                 ActiveControl = command;
                 command.Focus();
