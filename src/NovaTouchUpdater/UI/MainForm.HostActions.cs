@@ -13,6 +13,7 @@ public sealed partial class MainForm
     private Func<HostConsoleOptions, CancellationToken, Task<bool>> openHostConsole = (options, ct) => HostConsole.OpenAsync(options, ct);
     private Action<ProcessStartInfo> launchHostExplorer = start => { using var process = Process.Start(start); };
     private Action<string> launchHostVnc = HostVnc.Open;
+    private readonly List<string> irisCommandHistory = [];
 
     private void ConfigureHostActionsMenu()
     {
@@ -21,6 +22,7 @@ public sealed partial class MainForm
         Add("hostUpdate", "Update", async host => await UpdateSingleHostAsync(host));
         Add("hostExplorer", "Explorer öffnen", host => { OpenHostExplorer(host); return Task.CompletedTask; });
         Add("hostCommand", "Eingabeaufforderung", ShowHostCommandAsync);
+        Add("hostIrisTerminal", IrisTerminalForm.Title, host => { ShowIrisTerminal([host]); return Task.CompletedTask; });
         hostActionsMenu.Items.Add(new ToolStripSeparator());
         Add("hostCollectLogs", "Collect Logs", CollectHostLogsAsync);
         hostActionsMenu.Items.Add(new ToolStripSeparator());
@@ -110,6 +112,18 @@ public sealed partial class MainForm
     {
         if (!CanStartHostScan || host.IsLocal || !hosts.Contains(host)) return;
         ApplyRemoteHosts(hosts.Where(candidate => !candidate.IsLocal && candidate != host).Select(candidate => candidate.Host).ToArray(), "Hostliste");
+    }
+
+    private void ShowIrisTerminal(HostState[] selected)
+    {
+        if (!CanStartHostScan || selected.Length == 0 || !ValidateTargetCredentials(selected)) return;
+        using var dialog = new IrisTerminalForm(selected, runner, (int)nUpdate.Value, host => new WorkerRequest
+        {
+            Host = host.Host, LocalExecution = host.IsLocal,
+            Username = host.IsLocal ? "" : txtUser.Text.Trim(), Password = host.IsLocal ? "" : txtPassword.Text,
+            UseSsl = !host.IsLocal && chkSsl.Checked, HttpsPort = (int)nHttpsPort.Value
+        }, irisCommandHistory);
+        dialog.ShowDialog(this);
     }
 
     private Task OpenHostVnc(HostState host)

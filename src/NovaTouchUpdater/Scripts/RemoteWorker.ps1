@@ -468,8 +468,28 @@ try {
         if ($req.Action -eq 'collect-logs') { Emit (CollectHostLogs $req $session); exit 0 }
         if ($req.Action -eq 'compile-software-packages') { Emit (InvokeSoftwareCompilation $req $session $PSCommandPath); exit 0 }
         if ($req.Action -eq 'import-servicepacks') { Emit (ImportRemoteServicePacks $req $session $PSCommandPath); exit 0 }
-        if ($req.Action -eq 'database-inventory') {
-            $script = 'function ReadSoftwareIrisRegistrations {' + ${function:ReadSoftwareIrisRegistrations}.ToString() + '}; function ReadSoftwareIrisInventory {' + ${function:ReadSoftwareIrisInventory}.ToString() + '}; ReadSoftwareIrisInventory'
+        if ($req.Action -in @('database-inventory','iris-terminal')) {
+            $script = 'function ReadSoftwareIrisRegistrations {' + ${function:ReadSoftwareIrisRegistrations}.ToString() + '}; function ReadSoftwareIrisInventory {' + ${function:ReadSoftwareIrisInventory}.ToString() + '}; '
+            if ($req.Action -eq 'iris-terminal') {
+                $block = [scriptblock]::Create($script + '& {' + ${function:InvokeIrisTerminal}.ToString() + '} @args')
+                $first = $true
+                $code = $req.ObjectScript
+                try {
+                    while ($null -ne $code) {
+                        $response = InvokeWorkerCommand -Session $session -ScriptBlock $block -ArgumentList $req.IrisInstance,$req.IrisNamespace,$code,$first -ErrorAction Stop
+                        Emit @{ Event='result'; Success=$response.Success; TerminalOutput=$response.Output; Error=$response.Error; TransactionLevel=$response.Level; Services=@() }
+                        if ($null -eq $response.Level) { break }
+                        $first = $false
+                        $next = [Console]::In.ReadLine()
+                        if ($null -eq $next) { break }
+                        $code = ($next | ConvertFrom-Json).ObjectScript
+                    }
+                } finally {
+                    InvokeWorkerCommand -Session $session -ScriptBlock ${function:CloseIrisTerminal} -ErrorAction SilentlyContinue
+                }
+                exit 0
+            }
+            $script += 'ReadSoftwareIrisInventory'
             $instances = @(InvokeWorkerCommand -Session $session -ScriptBlock ([scriptblock]::Create($script)) -ErrorAction Stop)
             Emit @{ Event='result'; Success=$true; IrisInstances=$instances; Services=@(); Message='IRIS-Instanzen und Namespaces ermittelt.' }
             exit 0

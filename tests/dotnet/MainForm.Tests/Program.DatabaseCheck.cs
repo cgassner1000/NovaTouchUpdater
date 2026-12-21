@@ -173,6 +173,10 @@ internal static partial class Program
         try
         {
             Assert(button.Text == "Check Database" && button.Visible && button.Enabled, "Check Database is available for remote-only targets");
+            var terminal = Field<Button>(form, "btnIrisTerminal");
+            Assert(terminal.Text == "IRIS Terminal Befehl" && terminal.Visible && terminal.Enabled && terminal.Parent == button.Parent &&
+                ((TableLayoutPanel)button.Parent!).GetColumn(terminal) + 1 == ((TableLayoutPanel)button.Parent!).GetColumn(button),
+                "IRIS console is adjacent to Check Database");
             mode.SelectedIndex = (int)UpdateExecutionMode.Local;
             Assert(button.Visible && button.Enabled, "selecting local execution enables Database Check without a preceding scan");
             foreach (Control control in All(canvas)) _ = control.Handle;
@@ -197,7 +201,7 @@ internal static partial class Program
             Assert(button.Visible && button.Enabled, "the local target can use Database Check alongside selected remote hosts");
             SetField(form, "busy", true);
             Call(form, "UpdateButtons");
-            Assert(!button.Enabled, "Database Check cannot start during an update");
+            Assert(!button.Enabled && !terminal.Enabled, "database actions cannot start during an update");
             SetField(form, "busy", false);
             mode.SelectedIndex = (int)UpdateExecutionMode.Remote;
             foreach (HostState host in hosts) host.IsSelected = false;

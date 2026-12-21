@@ -9,6 +9,9 @@ namespace NovaTouchUpdater;
 public sealed class WorkerRequest
 {
     public string Action { get; set; } = "";
+    public string IrisInstance { get; set; } = "";
+    public string IrisNamespace { get; set; } = "";
+    public string ObjectScript { get; set; } = "";
     public string LogCollectionDirectory { get; set; } = "";
     public bool LocalExecution { get; set; }
     public MsiPackageRequest? MsiPackage { get; set; }
@@ -167,6 +170,8 @@ public sealed class WorkerEvent
 
 public sealed class WorkerResult
 {
+    public string TerminalOutput { get; set; } = "";
+    public int? TransactionLevel { get; set; }
     public int LogFileCount { get; set; }
     public string[] LogCollectionWarnings { get; set; } = [];
     public SoftwareCompilationNamespaceResult[] SoftwareCompilationResults { get; set; } = [];
@@ -222,6 +227,7 @@ public sealed class UploadDirectoryInfo
 internal interface IWorkerRunner : IDisposable
 {
     Task<WorkerResult> RunAsync(WorkerRequest request, Action<WorkerEvent> onProgress, CancellationToken ct);
+    IWorkerRunner CreateIrisSession() => throw new NotSupportedException("IRIS-Sitzungen sind nicht verfügbar.");
 }
 
 public sealed class WorkerRunner : IWorkerRunner
@@ -241,7 +247,7 @@ public sealed class WorkerRunner : IWorkerRunner
         string script = reader.ReadToEnd();
         if (resourceName == "NovaTouchUpdater.RemoteWorker.ps1")
         {
-            foreach (string helper in new[] { "UpdateSteps", "ServerSuiteSetup", "UploadDirectory", "MsiUpdates", "SoftwareDatabase", "DatabaseStreaming", "RemoteSoftwareDatabase", "ServicePacks", "SoftwareCompilation", "LogCollection" })
+            foreach (string helper in new[] { "UpdateSteps", "ServerSuiteSetup", "UploadDirectory", "MsiUpdates", "SoftwareDatabase", "DatabaseStreaming", "RemoteSoftwareDatabase", "IrisTerminal", "ServicePacks", "SoftwareCompilation", "LogCollection" })
             {
                 using Stream steps = Assembly.GetExecutingAssembly().GetManifestResourceStream($"NovaTouchUpdater.{helper}.ps1")
                     ?? throw new InvalidOperationException($"Die eingebetteten Schritte {helper} fehlen.");
@@ -260,10 +266,9 @@ public sealed class WorkerRunner : IWorkerRunner
         return Convert.ToHexString(bytes);
     }
 
-    public async Task<WorkerResult> RunAsync(WorkerRequest request, Action<WorkerEvent> onProgress, CancellationToken ct)
+    private ProcessStartInfo WorkerStartInfo()
     {
-        using Process process = new();
-        process.StartInfo = new ProcessStartInfo
+        var start = new ProcessStartInfo
         {
             FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
                 "WindowsPowerShell", "v1.0", "powershell.exe"),
@@ -272,13 +277,79 @@ public sealed class WorkerRunner : IWorkerRunner
             StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
-        process.StartInfo.ArgumentList.Add("-NoLogo");
-        process.StartInfo.ArgumentList.Add("-NoProfile");
-        process.StartInfo.ArgumentList.Add("-NonInteractive");
-        process.StartInfo.ArgumentList.Add("-ExecutionPolicy");
-        process.StartInfo.ArgumentList.Add("Bypass");
-        process.StartInfo.ArgumentList.Add("-File");
-        process.StartInfo.ArgumentList.Add(scriptFile);
+        foreach (string arg in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptFile })
+            start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    IWorkerRunner IWorkerRunner.CreateIrisSession() => new IrisSession(WorkerStartInfo());
+
+    // Each terminal row owns its worker, WinRM runspace and IRIS process until the dialog closes.
+    internal sealed class IrisSession(ProcessStartInfo start) : IWorkerRunner
+    {
+        private Process? process;
+        private bool closed;
+
+        public async Task<WorkerResult> RunAsync(WorkerRequest request, Action<WorkerEvent> progress, CancellationToken ct)
+        {
+            if (closed) throw new InvalidOperationException("IRIS-Sitzung beendet. Ziele neu laden.");
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                bool first = process is null;
+                if (first)
+                {
+                    process = Process.Start(start) ?? throw new IOException("Terminalprozess konnte nicht gestartet werden.");
+                    process.BeginErrorReadLine();
+                }
+                var worker = process!;
+                string payload = first ? JsonSerializer.Serialize(request) : JsonSerializer.Serialize(new { request.ObjectScript });
+                await worker.StandardInput.WriteLineAsync(payload.AsMemory(), ct);
+                while (await worker.StandardOutput.ReadLineAsync(ct) is { } line)
+                {
+                    var result = JsonSerializer.Deserialize<WorkerResult>(line, JsonOptions);
+                    if (result?.Event != "result") continue;
+                    if (result.TransactionLevel is null) Dispose();
+                    return result;
+                }
+                throw new IOException("IRIS-Sitzung unterbrochen.");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (closed) return;
+            closed = true;
+            if (process is { } worker) _ = CloseAsync(worker);
+        }
+
+        private static async Task CloseAsync(Process worker)
+        {
+            using (worker)
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            {
+                try
+                {
+                    worker.StandardInput.Close(); // EOF requests rollback and orderly logout.
+                    await worker.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or InvalidOperationException)
+                {
+                    try { if (!worker.HasExited) worker.Kill(entireProcessTree: true); }
+                    catch (Exception stopError) when (stopError is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                }
+            }
+        }
+    }
+
+    public async Task<WorkerResult> RunAsync(WorkerRequest request, Action<WorkerEvent> onProgress, CancellationToken ct)
+    {
+        using Process process = new() { StartInfo = WorkerStartInfo() };
 
         WorkerResult? outcome = null;
         var stderr = new StringBuilder();

@@ -80,6 +80,7 @@ public sealed partial class MainForm : Form
     private readonly Button btnWinRm = new AppButton { Text = "WinRM\nkonfigurieren", AccessibleName = "WinRM konfigurieren", AutoSize = false,
         Size = new Size(128, 38), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Padding = Padding.Empty };
     private readonly Button btnDatabaseCheck = Button("Check Database");
+    private readonly Button btnIrisTerminal = Button(IrisTerminalForm.Title);
     private readonly Button btnUpdate = Button("Update starten");
     private readonly Button btnServicePacks = new AppButton { Name = "importServicePacks", Text = "Servicepacks\neinspielen", AutoSize = false,
         Size = new Size(128, 38), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Padding = Padding.Empty };
@@ -634,7 +635,7 @@ public sealed partial class MainForm : Form
                 if (section.Expanded)
                     foreach (var other in expandableSections.Where(other => other != section)) other.Collapse();
             };
-        var actions = new TableLayoutPanel { Name = "updateActions", Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 12, 0, 0) };
+        var actions = new TableLayoutPanel { Name = "updateActions", Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 12, 0, 0) };
         configuration.Controls.Add(actions, 1, 1);
         configuration.SetColumnSpan(actions, 2);
         bool stacked = false;
@@ -702,10 +703,15 @@ public sealed partial class MainForm : Form
         filterBar.Controls.Add(lblSelection);
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         actions.Controls.Add(bar, 0, 0);
+        btnIrisTerminal.Name = "irisTerminal";
+        btnIrisTerminal.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnIrisTerminal.Margin = new Padding(7, 3, 0, 3);
+        actions.Controls.Add(btnIrisTerminal, 1, 0);
         btnDatabaseCheck.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnDatabaseCheck.Margin = new Padding(7, 3, 0, 3);
-        actions.Controls.Add(btnDatabaseCheck, 1, 0);
+        actions.Controls.Add(btnDatabaseCheck, 2, 0);
         main.Controls.Add(filterBar, 0, 2);
 
         table.Name = "hosts";
@@ -869,6 +875,7 @@ public sealed partial class MainForm : Form
         btnEditHosts.Click += (_, _) => EditHosts();
         btnWinRm.Click += (_, _) => ShowWinRmConfiguration(SelectedRemoteHosts(), hosts.Where(host => !host.IsLocal).Select(host => host.Host).ToArray());
         btnDatabaseCheck.Name = "databaseCheck";
+        btnIrisTerminal.Click += (_, _) => ShowIrisTerminal(SelectedHosts());
         btnDatabaseCheck.Click += (_, _) =>
         {
             if (busy || selfUpdating || loadingPackages || SelectedHosts().Length == 0) return;
@@ -2237,6 +2244,7 @@ public sealed partial class MainForm : Form
         btnWinRm.Enabled = idle;
         btnDatabaseCheck.Visible = betaFeatures?.Enabled == true && selected.Length > 0;
         btnDatabaseCheck.Enabled = idle && selected.Length > 0;
+        btnIrisTerminal.Enabled = idle && selected.Length > 0;
         btnUpdate.Enabled = idle && UpdateTargets(false).Length > 0;
         btnServicePacks.Enabled = idle && selected.Length > 0;
         btnCompileSoftware.Enabled = idle && selected.Length > 0;
