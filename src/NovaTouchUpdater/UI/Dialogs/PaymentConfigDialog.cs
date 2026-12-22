@@ -10,8 +10,10 @@ internal sealed class PaymentConfigDialog : Form
     }
 
     private sealed record Plan(Target Target, PaymentDocument Original, PaymentDocument.Change? Change, string ProviderHash);
-    private readonly CheckedListBox services = new() { Dock = DockStyle.Fill, CheckOnClick = true,
-        IntegralHeight = false, HorizontalScrollbar = true };
+    private readonly TreeView services = new() { Name = "paymentServices", Dock = DockStyle.Fill,
+        CheckBoxes = true, HideSelection = false, ShowLines = true, ItemHeight = 26, Indent = 18 };
+    private readonly List<TreeNode> leaves = [];
+    private readonly Dictionary<Target, string?> terminalTypes = [];
     private readonly ComboBox files = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 292 };
     private readonly TextBox editor = new() { Name = "paymentJson", Dock = DockStyle.Fill, Multiline = true,
         AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both, MaxLength = 0,
@@ -20,7 +22,7 @@ internal sealed class PaymentConfigDialog : Form
     private readonly Label status = new() { AutoSize = true, Padding = new(0, 6, 0, 6) };
     private readonly TextBox errors = new() { Name = "paymentErrors", Visible = false, Multiline = true,
         ReadOnly = true, Dock = DockStyle.Top, Height = 84, ScrollBars = ScrollBars.Vertical };
-    private readonly Button all = Action("Alle");
+    private readonly Button all = Action("Gleicher Typ");
     private readonly Button none = Action("Keine");
     private readonly Button compare = Action("Unterschiede");
     private readonly List<string> differences = [];
@@ -36,7 +38,7 @@ internal sealed class PaymentConfigDialog : Form
     private string baseline = "";
     private bool Dirty => editor.Text != baseline;
     private string FileName => (string)files.SelectedItem!;
-    private Target[] Selected => services.CheckedItems.Cast<Target>().ToArray();
+    private Target[] Selected => leaves.Where(node => node.Checked).Select(node => (Target)node.Tag!).ToArray();
 
     private static Button Action(string text, ButtonRole role = default) =>
         new AppButton { Text = text, AutoSize = true, Padding = new(10, 5, 10, 5), Role = role };
@@ -66,9 +68,9 @@ internal sealed class PaymentConfigDialog : Form
         layout.ColumnStyles.Add(new(SizeType.Percent, 68));
         foreach (var size in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
             layout.RowStyles.Add(new(size, 100));
-        layout.Controls.Add(Bar(all, none, compare), 0, 0);
-        layout.Controls.Add(Bar(files, reload), 1, 0);
-        layout.Controls.Add(new Label { AutoSize = true, Text = "Client / Payment-Dienst", Padding = new(0, 6, 0, 6) }, 0, 1);
+        layout.Controls.Add(Bar(all, none), 0, 0);
+        layout.Controls.Add(Bar(files, reload, compare), 1, 0);
+        layout.Controls.Add(new Label { AutoSize = true, Text = "Host / Terminaltyp / Dienst", Padding = new(0, 6, 0, 6) }, 0, 1);
         layout.Controls.Add(heading, 1, 1);
         layout.Controls.Add(services, 0, 2);
         layout.Controls.Add(editor, 1, 2);
@@ -85,19 +87,20 @@ internal sealed class PaymentConfigDialog : Form
         reload.Click += async (_, _) =>
         {
             if (!Discard()) return;
-            if (services.Items.Count == 0) await DiscoverAsync(hosts);
-            else await LoadEditorAsync();
+            await DiscoverAsync(hosts);
         };
         all.Click += async (_, _) => await SelectAsync(true);
         none.Click += async (_, _) => await SelectAsync(false);
         compare.Click += (_, _) => Report("pepper · Unterschiede je Dienst", differences);
-        services.ItemCheck += (_, _) =>
+        services.AfterCheck += async (_, e) =>
         {
-            if (selecting) return;
-            ready = false;
-            UpdateButtons();
-            // CheckedItems reflects the new state only after ItemCheck returns.
-            BeginInvoke(new Action(async () => { if (!IsDisposed && !busy) await LoadEditorAsync(); }));
+            if (selecting || e.Node == null) return;
+            selecting = true;
+            foreach (var leaf in leaves)
+                if (leaf.Parent == e.Node || leaf.Parent?.Parent == e.Node) leaf.Checked = e.Node.Checked;
+            SyncParents();
+            selecting = false;
+            await LoadEditorAsync();
         };
         editor.TextChanged += (_, _) => UpdateButtons();
         save.Click += async (_, _) => await SaveAsync();
@@ -117,7 +120,8 @@ internal sealed class PaymentConfigDialog : Form
 
     private void UpdateButtons()
     {
-        services.Enabled = files.Enabled = all.Enabled = none.Enabled = !busy && !Dirty && services.Items.Count > 0;
+        services.Enabled = files.Enabled = none.Enabled = !busy && !Dirty && leaves.Count > 0;
+        all.Enabled = services.Enabled && CommonType() != null;
         reload.Enabled = close.Enabled = !busy;
         editor.ReadOnly = busy || !ready;
         save.Enabled = !busy && ready && Dirty;
@@ -126,6 +130,8 @@ internal sealed class PaymentConfigDialog : Form
 
     private async Task<WorkerResult> Request(HostState host, string action, string service = "", Plan? plan = null, string? file = null)
     {
+        if (!MainForm.CanConfigurePayment(host))
+            throw new InvalidOperationException("Host nicht verbunden oder kein Payment-Dienst in der Übersicht.");
         var request = requestFor(host);
         request.Action = action;
         request.PaymentService = service;
@@ -156,29 +162,78 @@ internal sealed class PaymentConfigDialog : Form
         UpdateButtons();
         status.Text = "Payment-Dienste werden ermittelt …";
         var errors = new List<string>();
-        var groups = await RunLimited(hosts, async host =>
+        var previous = Selected.ToHashSet();
+        bool initial = leaves.Count == 0;
+        var groups = await RunLimited(hosts.Where(MainForm.CanConfigurePayment).ToArray(), async host =>
         {
             try
             {
-                var names = (await Request(host, "payment-list")).PaymentServices;
-                if (names.Length == 0) errors.Add($"{host.DisplayName} · Keine Payment-Dienste gefunden.");
-                return names.Select(name => new Target(host, name)).ToArray();
+                var inventory = await Request(host, "payment-list");
+                if (inventory.PaymentServices.Length == 0) errors.Add($"{host.DisplayName} · Keine Payment-Dienste gefunden.");
+                return inventory.PaymentServices.Select(name => (Target: new Target(host, name),
+                    Type: inventory.PaymentTypes.GetValueOrDefault(name))).ToArray();
             }
-            catch (Exception ex) { errors.Add($"{host.DisplayName} · {ex.Message}"); return Array.Empty<Target>(); }
+            catch (Exception ex) { errors.Add($"{host.DisplayName} · {ex.Message}"); return Array.Empty<(Target Target, string? Type)>(); }
         });
-        selecting = true;
-        services.Items.Clear();
-        foreach (var target in groups.SelectMany(group => group))
-            services.Items.Add(target, services.Items.Count == 0 && target.Host == hosts[0]);
-        selecting = false;
+        terminalTypes.Clear();
+        foreach (var (target, type) in groups.SelectMany(group => group)) terminalTypes[target] = type;
+        BuildTree(previous, initial ? hosts[0] : null);
         if (errors.Count > 0) Report("Dienste ermitteln", errors);
         await LoadEditorAsync();
     }
 
-    private async Task SelectAsync(bool check)
+    private void BuildTree(HashSet<Target> selected, HostState? initialHost = null)
     {
         selecting = true;
-        for (int i = 0; i < services.Items.Count; i++) services.SetItemChecked(i, check);
+        services.BeginUpdate();
+        services.Nodes.Clear();
+        leaves.Clear();
+        foreach (var host in terminalTypes.Keys.GroupBy(t => t.Host).OrderBy(g => g.Key.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var parent = services.Nodes.Add(host.Key.DisplayName);
+            foreach (var type in host.GroupBy(t => terminalTypes[t]).OrderBy(g => g.Key == null)
+                .ThenBy(g => int.TryParse(g.Key, out int number) ? number : int.MaxValue).ThenBy(g => g.Key))
+            {
+                var group = parent.Nodes.Add("Terminaltyp " + (type.Key ?? "unbekannt"));
+                foreach (var target in type.OrderBy(t => t.Service, StringComparer.OrdinalIgnoreCase))
+                {
+                    var node = group.Nodes.Add(target.Service);
+                    node.Tag = target;
+                    node.Checked = selected.Contains(target) || target.Host == initialHost;
+                    if (target.Host == initialHost) initialHost = null;
+                    leaves.Add(node);
+                }
+            }
+        }
+        SyncParents();
+        services.ExpandAll();
+        services.EndUpdate();
+        leaves.FirstOrDefault(n => n.Checked)?.EnsureVisible();
+        selecting = false;
+    }
+
+    private void SyncParents()
+    {
+        foreach (TreeNode host in services.Nodes)
+        {
+            foreach (TreeNode group in host.Nodes) group.Checked = group.Nodes.Cast<TreeNode>().All(n => n.Checked);
+            host.Checked = host.Nodes.Cast<TreeNode>().All(n => n.Checked);
+        }
+    }
+
+    private string? CommonType()
+    {
+        var types = Selected.Select(t => terminalTypes[t]).Distinct().Take(2).ToArray();
+        return types.Length == 1 ? types[0] : null;
+    }
+
+    private async Task SelectAsync(bool check)
+    {
+        var type = CommonType();
+        selecting = true;
+        foreach (var leaf in leaves)
+            leaf.Checked = check && type != null && terminalTypes[(Target)leaf.Tag!] == type;
+        SyncParents();
         selecting = false;
         await LoadEditorAsync();
     }
@@ -340,6 +395,16 @@ internal sealed class PaymentConfigDialog : Form
                         providers = plans.OfType<Plan>().Select(p => p.Change == null ? p.Original :
                             new PaymentDocument(p.Change.Content, FileName)).ToArray();
                     ShowComparison(targets);
+                }
+                if (FileName == PaymentDocument.ProviderFile)
+                {
+                    var label = (original ?? providers[0]).TerminalLabel;
+                    if (targets.Any(t => terminalTypes[t] != label))
+                    {
+                        foreach (var target in targets) terminalTypes[target] = label;
+                        BuildTree(targets.ToHashSet());
+                        if (targets.Length > 1) heading.Text = $"pepper · terminalType {label} · {targets.Length} Dienste";
+                    }
                 }
             }
             ShowErrors(results.Select(r => r.Error).Where(message => message.Length > 0));

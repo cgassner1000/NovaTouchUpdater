@@ -4,22 +4,38 @@ function InvokePaymentConfig {
     $services = @(Get-Service -Name 'Nt.Payment*' | Where-Object {
         $_.Name -match '^Nt\.Payment(?:\.[^\\/:*?"<>|]+)?$' -and $_.Name -notmatch '[. ]$'
     } | Sort-Object Name)
+    $root = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Roaming\Novacom'
+    function AssertPaymentFile($directory, $config) {
+        foreach ($item in $root,$directory,$config) {
+            if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Verknüpfungen in der Payment-Konfiguration sind nicht zulässig.'
+            }
+        }
+        if (([IO.FileInfo]$config).Length -gt 1MB) { throw 'Konfigurationsdatei größer als 1 MB.' }
+    }
     if ($action -eq 'payment-list') {
-        return [pscustomobject]@{ Event='result'; Success=$true; PaymentServices=@($services | ForEach-Object Name) }
+        # Return only grouping metadata in the inventory, never the provider credentials.
+        $types = @{}
+        foreach ($instance in $services) {
+            $directory = Join-Path $root $instance.Name
+            $config = Join-Path $directory 'Nt.Payment.Provider.config.json'
+            try {
+                AssertPaymentFile $directory $config
+                $type = ([IO.File]::ReadAllText($config) | ConvertFrom-Json -ErrorAction Stop).pepper.terminalType
+                if ($type -is [int] -or $type -is [long] -or ($type -is [string] -and $type.Trim())) {
+                    $types[$instance.Name] = [string]$type
+                }
+            } catch { continue }
+        }
+        return [pscustomobject]@{ Event='result'; Success=$true; PaymentServices=@($services | ForEach-Object Name); PaymentTypes=$types }
     }
     $target = @($services | Where-Object { $_.Name -eq $service })
     if ($target.Count -ne 1 -or $file -notin @('Nt.Payment.Provider.config.json','Nt.Payment.Service.config.json')) {
         throw 'Unbekannter Payment-Dienst oder Dateiname.'
     }
-    $root = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Roaming\Novacom'
     $folder = Join-Path $root $service
     $path = Join-Path $folder $file
-    foreach ($item in $root,$folder,$path) {
-        if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) {
-            throw 'Verknüpfungen in der Payment-Konfiguration sind nicht zulässig.'
-        }
-    }
-    if (([IO.FileInfo]$path).Length -gt 1MB) { throw 'Konfigurationsdatei größer als 1 MB.' }
+    AssertPaymentFile $folder $path
     if ($action -eq 'payment-read') {
         return [pscustomobject]@{ Event='result'; Success=$true; PaymentContent=[Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) }
     }

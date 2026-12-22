@@ -8,14 +8,19 @@ internal static partial class Program
     private sealed class PaymentRunner(byte[] bytes) : IWorkerRunner
     {
         internal readonly List<WorkerRequest> Writes = [];
+        internal readonly HashSet<string> Contacted = [];
         internal bool FailSecond;
         internal int SecondType = 108;
         public Task<WorkerResult> RunAsync(WorkerRequest request, Action<WorkerEvent> progress, CancellationToken ct)
         {
+            Contacted.Add(request.Host);
             if (request.Action == "payment-save") Writes.Add(request);
             return Task.FromResult(request.Action switch
             {
-                "payment-list" => new WorkerResult { Success = true, PaymentServices = ["Nt.Payment.108"] },
+                "payment-list" => new WorkerResult { Success = true,
+                    PaymentServices = request.Host == "A" ? ["Nt.Payment.Other", "Nt.Payment.108", "Nt.Payment.Extra"] : ["Nt.Payment.108"],
+                    PaymentTypes = new() { ["Nt.Payment.108"] = request.Host == "A" ? "108" : SecondType.ToString(),
+                        ["Nt.Payment.Other"] = "109", ["Nt.Payment.Extra"] = "108" } },
                 "payment-read" when FailSecond && request.Host == "B" => new WorkerResult { Error = "offline" },
                 "payment-read" => new WorkerResult { Success = true, PaymentContent = request.Host == "B" ?
                     Encoding.UTF8.GetBytes("""{"pepper":{"terminalType":108,"ticketWidth":39,"terminalId":2,"hostName":"127.0.0.1:20003"}}""".Replace("108", SecondType.ToString())) : bytes },
@@ -81,16 +86,56 @@ internal static partial class Program
             Assert(rejected, "provider without pepper object cannot be edited");
         }
         using var runner = new PaymentRunner(raw);
-        using var dialog = new PaymentConfigDialog([new() { Host = "A" }, new() { Host = "B" }], runner,
+        using (var form = new MainForm(preview: true, runner, new FakeRunner()))
+        {
+            var clients = Populate(form);
+            Field<ComboBox>(form, "executionMode").SelectedIndex = (int)UpdateExecutionMode.Remote;
+            var button = Field<Button>(form, "btnPaymentConfig");
+            Assert(button.Text == "Nt.Payment Konfigurieren" && !button.Enabled, "payment button requires eligible inventory");
+            foreach (var client in clients)
+            {
+                client.Connection = "Verbunden";
+                client.Services = [new() { Name = "Nt.Payment.108", Kind = "payment" }];
+            }
+            clients[2].IsSelected = false;
+            Call(form, "UpdateButtons");
+            Assert(button.Enabled, "payment button enabled with connected selected payment hosts");
+            using var closer = new System.Windows.Forms.Timer { Interval = 60 };
+            closer.Tick += (_, _) => Application.OpenForms.OfType<PaymentConfigDialog>().FirstOrDefault()?.Close();
+            closer.Start();
+            Call(form, "PrepareHostActionsMenu", clients[0]);
+            Field<ContextMenuStrip>(form, "hostActionsMenu").Items["hostPaymentConfig"]!.PerformClick();
+            Assert(runner.Contacted.SetEquals([clients[0].Host]), "context action only contacts clicked client despite other checked clients");
+            runner.Contacted.Clear();
+            typeof(Button).GetMethod("OnClick", Private)!.Invoke(button, [EventArgs.Empty]);
+            Assert(runner.Contacted.SetEquals([clients[0].Host, clients[1].Host]), "main button targets checked clients only");
+            runner.Contacted.Clear();
+        }
+        HostState Host(string name) => new() { Host = name, Connection = "Verbunden",
+            Services = [new() { Kind = "payment", Name = "Nt.Payment.108" }] };
+        var offline = Host("Offline");
+        offline.Connection = "Nicht erreichbar";
+        var missing = Host("Missing");
+        missing.Services[0].ServiceExists = false;
+        using var dialog = new PaymentConfigDialog([Host("A"), Host("B"), offline, missing], runner,
             host => new() { Host = host.Host }, 2);
         dialog.Show();
         Application.DoEvents();
         var editor = All(dialog).OfType<TextBox>().Single(b => b.Name == "paymentJson");
-        var services = All(dialog).OfType<CheckedListBox>().Single();
-        Assert(services.Items.Count == 2 && services.CheckedItems.Count == 1 && editor.Text.Contains("ticketWidth") &&
+        var services = All(dialog).OfType<TreeView>().Single();
+        Assert(runner.Contacted.SetEquals(["A", "B"]), "no requests to disconnected clients or hosts without an installed payment service");
+        Assert(services.Nodes.Count == 2 && services.Nodes[0].Text == "A" && services.Nodes[0].Nodes.Count == 2 &&
+            services.Nodes[0].Nodes[0].Text == "Terminaltyp 108" && services.Nodes[0].Nodes[0].Nodes.Count == 2 &&
+            services.Nodes[0].Nodes[1].Nodes[0].Text == "Nt.Payment.Other", "host, terminal type and service hierarchy");
+        Assert(services.Nodes[0].Nodes[0].Nodes[0].Checked && editor.Text.Contains("ticketWidth") &&
             !editor.Text.Contains("private") && !editor.Text.Contains("connection"), "first service opens masked pepper editor");
+        All(dialog).OfType<Button>().Single(b => b.Text == "Gleicher Typ").PerformClick();
+        Assert(services.Nodes[0].Nodes[0].Checked && !services.Nodes[0].Nodes[1].Checked && services.Nodes[1].Checked,
+            "same-type selection spans hosts and skips other terminal types");
+        services.Nodes[0].Nodes[0].Nodes[1].Checked = false;
+        services.Nodes[1].Checked = false;
         runner.SecondType = 109;
-        services.SetItemChecked(1, true);
+        services.Nodes[1].Checked = true;
         Application.DoEvents();
         Assert(editor.ReadOnly && !All(dialog).OfType<Button>().Single(b => b.Text == "Speichern").Enabled, "mixed terminal types blocked");
         runner.SecondType = 108;

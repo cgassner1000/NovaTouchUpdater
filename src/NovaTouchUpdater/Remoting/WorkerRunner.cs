@@ -177,6 +177,7 @@ public sealed class WorkerResult
 {
     public string TerminalOutput { get; set; } = "";
     public string[] PaymentServices { get; set; } = [];
+    public Dictionary<string, string> PaymentTypes { get; set; } = [];
     public byte[]? PaymentContent { get; set; }
     public int? TransactionLevel { get; set; }
     public int LogFileCount { get; set; }

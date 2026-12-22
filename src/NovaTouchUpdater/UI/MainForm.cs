@@ -81,6 +81,7 @@ public sealed partial class MainForm : Form
         Size = new Size(128, 38), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Padding = Padding.Empty };
     private readonly Button btnDatabaseCheck = Button("Check Database");
     private readonly Button btnIrisTerminal = Button(IrisTerminalForm.Title);
+    private readonly Button btnPaymentConfig = Button("Nt.Payment Konfigurieren");
     private readonly Button btnUpdate = Button("Update starten");
     private readonly Button btnServicePacks = new AppButton { Name = "importServicePacks", Text = "Servicepacks\neinspielen", AutoSize = false,
         Size = new Size(128, 38), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Padding = Padding.Empty };
@@ -676,6 +677,10 @@ public sealed partial class MainForm : Form
             bar.Controls.Add(btn);
         }
         bar.Name = "mainActions";
+        btnPaymentConfig.Name = "paymentConfig";
+        btnPaymentConfig.Margin = new Padding(0, 3, 7, 3);
+        bar.Controls.Add(btnPaymentConfig);
+        updateToolTip.SetToolTip(btnPaymentConfig, "Payment-Dienste der ausgewählten, verbundenen Hosts konfigurieren.");
         bar.Layout += (_, _) => btnCompileSoftware.Height = btnServicePacks.Height = btnUpdate.Height;
         updateToolTip.SetToolTip(btnCompileSoftware, "Softwarepakete aus der installierten NovaTouch Control in allen IRIS-Namespaces ohne %-Präfix der ausgewählten Hosts importieren und kompilieren.");
         updateToolTip.SetToolTip(btnServicePacks, "XML-Servicepacks in alle IRIS-Namespaces ohne %-Präfix der ausgewählten Hosts importieren und mit ckbf kompilieren.");
@@ -876,6 +881,7 @@ public sealed partial class MainForm : Form
         btnWinRm.Click += (_, _) => ShowWinRmConfiguration(SelectedRemoteHosts(), hosts.Where(host => !host.IsLocal).Select(host => host.Host).ToArray());
         btnDatabaseCheck.Name = "databaseCheck";
         btnIrisTerminal.Click += (_, _) => ShowIrisTerminal(SelectedHosts());
+        btnPaymentConfig.Click += (_, _) => ShowPaymentConfig(SelectedHosts());
         btnDatabaseCheck.Click += (_, _) =>
         {
             if (busy || selfUpdating || loadingPackages || SelectedHosts().Length == 0) return;
@@ -1794,6 +1800,7 @@ public sealed partial class MainForm : Form
         if (previous != host.Connection)
         {
             Log(host.Host, "VERBINDUNG => " + host.Connection);
+            UpdateButtons();
         }
         if (previousResult != host.Result) Log(host.Host, "NEUSTART => " + host.Result);
         if ((previous != host.Connection && statusFilter.SelectedIndex == 4) ||
@@ -2245,6 +2252,7 @@ public sealed partial class MainForm : Form
         btnDatabaseCheck.Visible = betaFeatures?.Enabled == true && selected.Length > 0;
         btnDatabaseCheck.Enabled = idle && selected.Length > 0;
         btnIrisTerminal.Enabled = idle && selected.Length > 0;
+        btnPaymentConfig.Enabled = idle && selected.Any(CanConfigurePayment);
         btnUpdate.Enabled = idle && UpdateTargets(false).Length > 0;
         btnServicePacks.Enabled = idle && selected.Length > 0;
         btnCompileSoftware.Enabled = idle && selected.Length > 0;

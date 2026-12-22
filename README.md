@@ -169,7 +169,9 @@ Im Kontextmenü eines lokalen oder entfernten Hosts öffnet **Nt.Payment konfigu
 
 In der Provider-Datei zeigt und bearbeitet der Editor ausschließlich die Parameter unter `pepper`. Alle übrigen Abschnitte bleiben bytegenau erhalten. Fehlt das Objekt `pepper`, bleibt die Bearbeitung gesperrt. In der Service-Datei ist die gesamte Konfiguration bearbeitbar.
 
-Bei einem Rechtsklick auf einen angehakten Client stehen die angehakten Clients des aktuellen Modus zur Auswahl. Bei einem Rechtsklick auf einen nicht angehakten Client öffnet sich nur dieser Client. Wähle die Dienste im Dialog links aus. Anfangs ist nur der erste Dienst des angeklickten Clients angehakt.
+Der Rechtsklick öffnet ausschließlich die Dienste des angeklickten Hosts. Der Button **Nt.Payment Konfigurieren** berücksichtigt die angehakten Hosts des aktuellen Modus. Voraussetzung ist ein bereits in der Übersicht erkannter, installierter Payment-Dienst. Remote-Clients müssen außerdem den Verbindungsstatus „Verbunden“ haben. Andere Hosts werden nicht abgefragt.
+
+Der Baum links gruppiert die Dienste zuerst nach Host und dann nach dem Terminaltyp aus `pepper.terminalType`. Du kannst einzelne Dienste oder ganze Gruppen anhaken. **Gleicher Typ** wählt alle Dienste des aktuell angehakten Typs über die angezeigten Hosts hinweg aus. **Keine** hebt die Auswahl auf. **Neu laden** aktualisiert die Gruppierung.
 
 - **Ein Dienst** öffnet den vorhandenen JSON-Inhalt zum Bearbeiten, Ergänzen und Löschen. Maskierte Werte bleiben erhalten, solange du den Platzhalter unverändert lässt. Wenn du eine Eigenschaft ganz entfernst, wird sie gelöscht.
 - **Mehrere Dienste** lassen sich nur gemeinsam bearbeiten, wenn `pepper.terminalType` für alle vorhanden und gleich ist. Diese Prüfung gilt auch für die Service-Datei.

@@ -28,13 +28,7 @@ public sealed partial class MainForm
         hostActionsMenu.Items.Add(new ToolStripSeparator());
         Add("hostPaymentConfig", "Nt.Payment konfigurieren", host =>
         {
-            var selected = SelectedHosts();
-            HostState[] targets = selected.Contains(host) ? [host, .. selected.Where(h => h != host)] : [host];
-            if (ValidateTargetCredentials(targets))
-            {
-                using var dialog = new PaymentConfigDialog(targets, runner, HostRequest, (int)nUpdate.Value);
-                dialog.ShowDialog(this);
-            }
+            ShowPaymentConfig([host]);
             return Task.CompletedTask;
         });
         hostActionsMenu.Items.Add(new ToolStripSeparator());
@@ -85,7 +79,7 @@ public sealed partial class MainForm
         hostActionsMenu.Items["hostCommand"]!.ToolTipText = host.IsLocal ? "Eingabeaufforderung als Administrator öffnen." : "Interaktive PowerShell mit Administratorrechten über die eingestellte WinRM-Verbindung öffnen.";
         hostActionsMenu.Items["hostRestartPos"]!.Enabled = idle && (host.InstalledPrograms.Any(program => program.Kind == "pos") || HasInstalledVersion(host.PosVersion));
         hostActionsMenu.Items["hostRestartPayment"]!.Enabled = idle && HasService(host, "payment");
-        hostActionsMenu.Items["hostPaymentConfig"]!.Enabled = idle && !IsUnreachableRemoteHost(host);
+        hostActionsMenu.Items["hostPaymentConfig"]!.Enabled = idle && CanConfigurePayment(host);
         hostActionsMenu.Items["hostRestartFiscal"]!.Enabled = idle && HasService(host, "fiscal");
         hostActionsMenu.Items["hostRestartServerSuite"]!.Enabled = idle && HasService(host, "serversuite");
         hostActionsMenu.Items["hostRemove"]!.Enabled = idle && !host.IsLocal;
@@ -95,6 +89,16 @@ public sealed partial class MainForm
     }
 
     private static bool HasService(HostState host, string kind) => host.Services.Any(service => service.Kind == kind && service.ServiceExists);
+    internal static bool CanConfigurePayment(HostState host) => HasHostConnection(host) && HasService(host, "payment");
+
+    private void ShowPaymentConfig(HostState[] candidates)
+    {
+        var targets = candidates.Where(CanConfigurePayment).ToArray();
+        if (!CanStartHostScan || targets.Length == 0 || !ValidateTargetCredentials(targets)) return;
+        using var dialog = new PaymentConfigDialog(targets, runner, HostRequest, (int)nUpdate.Value);
+        dialog.ShowDialog(this);
+    }
+
     private static bool IsUnreachableRemoteHost(HostState host) => !host.IsLocal && host.Connection == "Nicht erreichbar";
     private static bool HasHostConnection(HostState host) => host.IsLocal || host.Connection == "Verbunden";
     private static bool HasInstalledVersion(string version) => Version.TryParse(version, out _);

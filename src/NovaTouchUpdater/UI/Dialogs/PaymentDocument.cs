@@ -9,6 +9,7 @@ namespace NovaTouchUpdater;
 internal sealed class PaymentDocument
 {
     internal string Hash { get; }
+    internal string? TerminalLabel => TerminalType == null ? null : editable["terminalType"]!.ToString();
     internal string? TerminalType => editable["terminalType"] is JsonValue type &&
         (type.TryGetValue<int>(out _) || type.TryGetValue<string>(out string? text) && !string.IsNullOrWhiteSpace(text))
         ? type.ToJsonString(Format) : null;

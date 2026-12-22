@@ -26,10 +26,11 @@ $other = 'Nt.Payment.Service.config.json'
 foreach ($name in 'Nt.Payment.108','Nt.Payment.109') {
     $dir = Join-Path $root $name
     [void][IO.Directory]::CreateDirectory($dir)
-    [IO.File]::WriteAllText((Join-Path $dir $file),'{"timeout":5000}')
+    [IO.File]::WriteAllText((Join-Path $dir $file),'{"pepper":{"terminalType":213,"merchantPassword":"private"}}')
     [IO.File]::WriteAllText((Join-Path $dir $other),('{"port":'+$name.Split('.')[-1]+'}'))
 }
 $list = InvokePaymentConfig payment-list
+Assert ($list.PaymentTypes['Nt.Payment.108'] -eq '213' -and ($list | ConvertTo-Json) -notmatch 'private') 'inventory uses provider type instead of service suffix and excludes credentials'
 Assert (($list.PaymentServices -join ',') -eq 'Nt.Payment.108,Nt.Payment.109') 'only installed payment services'
 $path = Join-Path $root "Nt.Payment.108\$other"
 $old = InvokePaymentConfig payment-read Nt.Payment.108 $other
@@ -43,7 +44,7 @@ Assert ($saved.Success -and !$saved.Message -and [IO.Directory]::GetFiles([IO.Pa
     [IO.File]::ReadAllText($existing) -eq 'manual') 'successful restart removes only its own backup'
 Assert ((InvokePaymentConfig payment-read Nt.Payment.108 $other).PaymentContent -eq $content) 'new bytes saved'
 Assert ([IO.File]::ReadAllText((Join-Path $root "Nt.Payment.109\$other")) -eq '{"port":109}') 'second port untouched'
-Assert ([IO.File]::ReadAllText((Join-Path $root "Nt.Payment.108\$file")) -eq '{"timeout":5000}') 'provider untouched'
+Assert ([IO.File]::ReadAllText((Join-Path $root "Nt.Payment.108\$file")) -eq '{"pepper":{"terminalType":213,"merchantPassword":"private"}}') 'provider untouched'
 $blocked = $false
 try { InvokePaymentConfig payment-save Nt.Payment.108 $other $hash $old.PaymentContent } catch { $blocked = $true }
 Assert ($blocked -and (InvokePaymentConfig payment-read Nt.Payment.108 $other).PaymentContent -eq $content) 'stale save rejected'
