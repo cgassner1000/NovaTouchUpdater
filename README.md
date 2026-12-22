@@ -167,6 +167,8 @@ Mit aktivierten erweiterten Funktionen öffnet rechts **Check Database** ein Fen
 
 Im Kontextmenü eines lokalen oder entfernten Hosts öffnet **Nt.Payment konfigurieren** die Liste der installierten Payment-Dienste. Wähle den Dienst und die Datei `Nt.Payment.Provider.config.json` oder `Nt.Payment.Service.config.json` im jeweiligen Dienstordner unter `%SystemRoot%\System32\config\systemprofile\AppData\Roaming\Novacom`.
 
+Für die Payment-Konfiguration bestimmt das erste Startargument nach `Nt.Payment.exe` den Unterordner. Der Dienst `Nt.Payment.RK101` mit dem Argument `KT101` verwendet für beide Dateien `Nt.Payment.KT101`. Ohne Startargument gilt der Dienstname. Ist ein angegebenes Ziel ungültig oder fehlt es, weicht der Updater nicht auf einen anderen Ordner aus. Der Neustart erfolgt immer über den tatsächlichen Windows-Dienstnamen.
+
 In der Provider-Datei zeigt und bearbeitet der Editor ausschließlich die Parameter unter `pepper`. Alle übrigen Abschnitte bleiben bytegenau erhalten. Fehlt das Objekt `pepper`, bleibt die Bearbeitung gesperrt. In der Service-Datei ist die gesamte Konfiguration bearbeitbar.
 
 Der Rechtsklick öffnet ausschließlich die Dienste des angeklickten Hosts. Der Button **Nt.Payment Konfigurieren** berücksichtigt die angehakten Hosts des aktuellen Modus. Voraussetzung ist ein bereits in der Übersicht erkannter, installierter Payment-Dienst. Remote-Clients müssen außerdem den Verbindungsstatus „Verbunden“ haben. Andere Hosts werden nicht abgefragt.

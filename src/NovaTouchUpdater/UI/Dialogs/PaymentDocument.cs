@@ -120,22 +120,48 @@ internal sealed class PaymentDocument
         _ => false
     };
 
-    internal static string Compare(PaymentDocument[] documents, string[] labels, List<string> differences)
+    internal sealed record MissingValue(string[] Path, JsonNode? Value, int Sources, int MissingCount)
     {
-        var merged = Combine(documents.Select(d => d.editable).ToArray(), "");
+        public override string ToString() =>
+            $"{string.Join(".", Path)} = {Value?.ToJsonString() ?? "null"} · Wert bei {Sources} · Fehlt bei {MissingCount}";
+    }
+
+    internal Change? FillMissing(MissingValue choice)
+    {
+        var parent = editable;
+        var result = new JsonObject();
+        var patch = result;
+        foreach (string key in choice.Path[..^1])
+        {
+            if (parent[key] is not JsonObject child) throw new InvalidDataException("Parametergruppe fehlt.");
+            parent = child;
+            patch[key] = new JsonObject();
+            patch = patch[key]!.AsObject();
+        }
+        string name = choice.Path[^1];
+        // An explicit null is also an existing setting and must be preserved.
+        if (parent.ContainsKey(name)) return null;
+        patch[name] = choice.Value?.DeepClone();
+        return Prepare(result, true);
+    }
+
+    internal static string Compare(PaymentDocument[] documents, string[] labels, List<string> differences,
+        List<MissingValue>? choices = null)
+    {
+        var merged = Combine(documents.Select(d => d.editable).ToArray(), []);
         return merged.ToJsonString(Format).ReplaceLineEndings();
 
-        JsonObject Combine(JsonObject[] objects, string prefix)
+        JsonObject Combine(JsonObject[] objects, string[] prefix)
         {
             var result = new JsonObject();
             foreach (string key in objects.SelectMany(o => o.Select(p => p.Key)).Distinct(StringComparer.Ordinal))
             {
-                string path = prefix + key;
+                string[] path = [.. prefix, key];
                 var values = objects.Select(o => o[key]).ToArray();
                 bool missing = objects.Any(o => !o.ContainsKey(key));
                 if (values.All(v => v is JsonObject) && !Secret.IsMatch(key))
                 {
-                    result[key] = Combine(values.Cast<JsonObject>().ToArray(), path + ".");
+                    result[key] = Combine(values.Cast<JsonObject>().ToArray(), path);
                     continue;
                 }
                 bool hidden = Secret.IsMatch(key) || values.Any(ContainsSecret);
@@ -145,7 +171,18 @@ internal sealed class PaymentDocument
                     continue;
                 }
                 result[key] = missing ? Missing : Different;
-                var lines = new List<string> { path };
+                if (missing && !hidden && choices != null)
+                {
+                    var existing = objects.Where(o => o.ContainsKey(key)).Select(o => o[key]).ToList();
+                    int count = objects.Length - existing.Count;
+                    while (existing.Count > 0)
+                    {
+                        var value = existing[0];
+                        int sources = existing.RemoveAll(node => JsonNode.DeepEquals(node, value));
+                        choices.Add(new(path, value, sources, count));
+                    }
+                }
+                var lines = new List<string> { string.Join(".", path) };
                 for (int i = 0; i < objects.Length; i++)
                 {
                     string value = !objects[i].ContainsKey(key) ? "(fehlt)" :

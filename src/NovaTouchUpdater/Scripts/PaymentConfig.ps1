@@ -5,6 +5,25 @@ function InvokePaymentConfig {
         $_.Name -match '^Nt\.Payment(?:\.[^\\/:*?"<>|]+)?$' -and $_.Name -notmatch '[. ]$'
     } | Sort-Object Name)
     $root = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Roaming\Novacom'
+    function GetPaymentConfigDirectory([string]$name) {
+        # The Windows service name and the instance passed to Nt.Payment.exe can differ.
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $name
+        $image = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $key -Name ImagePath -ErrorAction Stop).ImagePath)
+        if ($image -notmatch '^\s*(?:"(?<exe>[^"]+\.exe)"|(?<exe>[^"]+?\.exe))(?=\s|$)') {
+            throw "Dienstpfad für $name nicht lesbar."
+        }
+        $arguments = $image.Substring($Matches[0].Length).Trim()
+        if (!$arguments) { return Join-Path $root $name }
+        if ([IO.Path]::GetFileName($Matches['exe']) -ine 'Nt.Payment.exe' -or
+            $arguments -notmatch '^(?:"(?<id>[^"]+)"|(?<id>[^\s"]+))(?=\s|$)') {
+            throw "Payment-Instanz für $name nicht ermittelbar."
+        }
+        $id = $Matches['id']
+        if ($id -notmatch '^[\p{L}\p{N}_][\p{L}\p{N}_. -]*$' -or $id -match '[. ]$') {
+            throw "Ungültige Payment-Instanz für $name."
+        }
+        return Join-Path $root ("Nt.Payment." + $id)
+    }
     function AssertPaymentFile($directory, $config) {
         foreach ($item in $root,$directory,$config) {
             if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) {
@@ -17,9 +36,9 @@ function InvokePaymentConfig {
         # Return only grouping metadata in the inventory, never the provider credentials.
         $types = @{}
         foreach ($instance in $services) {
-            $directory = Join-Path $root $instance.Name
-            $config = Join-Path $directory 'Nt.Payment.Provider.config.json'
             try {
+                $directory = GetPaymentConfigDirectory $instance.Name
+                $config = Join-Path $directory 'Nt.Payment.Provider.config.json'
                 AssertPaymentFile $directory $config
                 $type = ([IO.File]::ReadAllText($config) | ConvertFrom-Json -ErrorAction Stop).pepper.terminalType
                 if ($type -is [int] -or $type -is [long] -or ($type -is [string] -and $type.Trim())) {
@@ -33,7 +52,7 @@ function InvokePaymentConfig {
     if ($target.Count -ne 1 -or $file -notin @('Nt.Payment.Provider.config.json','Nt.Payment.Service.config.json')) {
         throw 'Unbekannter Payment-Dienst oder Dateiname.'
     }
-    $folder = Join-Path $root $service
+    $folder = GetPaymentConfigDirectory $target[0].Name
     $path = Join-Path $folder $file
     AssertPaymentFile $folder $path
     if ($action -eq 'payment-read') {

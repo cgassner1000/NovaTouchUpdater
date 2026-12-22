@@ -6,8 +6,17 @@ $fixture = Join-Path $TestArtifactsRoot ('payment-' + [guid]::NewGuid().ToString
 $root = Join-Path $fixture 'System32\config\systemprofile\AppData\Roaming\Novacom'
 $restarts = [Collections.Generic.List[string]]::new()
 $failRestart = $false
+$serviceNames = 'Nt.Payment.108','Nt.Payment.109','Nt.Fiscal.1'
+$rkImage = 'C:\novacom\novatouch\services\Nt.Payment\Nt.Payment.exe KT101'
+function Get-ItemProperty($LiteralPath,$Name,$ErrorAction) {
+    if ($Name -ne 'ImagePath') { throw 'Unexpected registry query' }
+    $image = if ($LiteralPath -eq 'HKLM:\SYSTEM\CurrentControlSet\Services\Nt.Payment.RK101') {
+        $script:rkImage
+    } else { 'C:\Test\Nt.Payment.exe' }
+    [pscustomobject]@{ ImagePath=$image }
+}
 function Get-Service($Name) {
-    foreach ($n in 'Nt.Payment.108','Nt.Payment.109','Nt.Fiscal.1') {
+    foreach ($n in $script:serviceNames) {
         $svc = [pscustomobject]@{Name=$n}
         $svc | Add-Member ScriptMethod WaitForStatus { param($state,$timeout)
             if ($state -ne 'Running' -or $timeout.TotalSeconds -ne 60) { throw 'Unexpected status check' }
@@ -91,3 +100,32 @@ foreach ($local in $true,$false) {
 Assert (($restarts -join ',') -eq 'Nt.Payment.108,Nt.Payment.109,Nt.Payment.108,Nt.Payment.108') 'local and remote workers restart only selected service'
 Assert ([IO.Directory]::GetFiles([IO.Path]::GetDirectoryName($path),'*.bak').Length -eq 1 -and
     [IO.File]::Exists($failed.Message)) 'local and remote saves leave no new backup after success and retain failed restart backup'
+
+$serviceNames = @('Nt.Payment.RK101')
+$correct = Join-Path $root 'Nt.Payment.KT101'
+$decoy = Join-Path $root 'Nt.Payment.RK101'
+foreach ($dir in $correct,$decoy) {
+    [void][IO.Directory]::CreateDirectory($dir)
+    foreach ($config in $file,$other) { [IO.File]::WriteAllText((Join-Path $dir $config),'{}') }
+}
+[IO.File]::WriteAllText((Join-Path $correct $file),'{"pepper":{"terminalType":108}}')
+[IO.File]::WriteAllText((Join-Path $correct $other),'{"port":101}')
+Assert ((RunPayment payment-list $false).PaymentTypes.'Nt.Payment.RK101' -eq '108') 'remote grouping uses KT101 provider for RK101 service'
+foreach ($config in $file,$other) {
+    $expected = Join-Path $correct $config
+    $read = InvokePaymentConfig payment-read Nt.Payment.RK101 $config
+    Assert ($read.PaymentContent -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($expected))) "reads $config from KT101"
+    $new = if ($config -eq $file) { $newProvider } else { $content }
+    $write = InvokePaymentConfig payment-save Nt.Payment.RK101 $config (Get-FileHash -LiteralPath $expected).Hash $new
+    Assert ($write.Success -and $restarts[-1] -eq 'Nt.Payment.RK101' -and
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($expected)) -eq $new -and
+        [IO.File]::ReadAllText((Join-Path $decoy $config)) -eq '{}') "saves $config in KT101 and restarts RK101"
+}
+$rkImage = '"C:\Program Files\Novacom\Nt.Payment.exe" "KT101" --other'
+Assert ((InvokePaymentConfig payment-read Nt.Payment.RK101 $other).PaymentContent -eq $content) 'quoted executable and quoted instance'
+foreach ($bad in 'KT999','..\KT101') {
+    $rkImage = "C:\Novacom\Nt.Payment.exe $bad"
+    $blocked = $false
+    try { InvokePaymentConfig payment-read Nt.Payment.RK101 $other } catch { $blocked = $true }
+    Assert $blocked 'missing or unsafe instance never falls back to the service-name folder'
+}
