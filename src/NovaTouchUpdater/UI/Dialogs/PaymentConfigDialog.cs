@@ -25,6 +25,9 @@ internal sealed class PaymentConfigDialog : Form
     private readonly Button all = Action("Gleicher Typ");
     private readonly Button none = Action("Keine");
     private readonly Button compare = Action("Unterschiede");
+    private readonly ComboBox fill = new() { Name = "fillMissing", DropDownStyle = ComboBoxStyle.DropDownList,
+        Dock = DockStyle.Top, Visible = false, DropDownWidth = 720 };
+    private PaymentDocument.MissingValue? FillChoice => fill.SelectedItem as PaymentDocument.MissingValue;
     private readonly List<string> differences = [];
     private PaymentDocument[] providers = [];
     private readonly Button reload = Action("Neu laden");
@@ -36,7 +39,7 @@ internal sealed class PaymentConfigDialog : Form
     private PaymentDocument? original;
     private bool busy, selecting, ready;
     private string baseline = "";
-    private bool Dirty => editor.Text != baseline;
+    private bool Dirty => editor.Text != baseline || FillChoice != null;
     private string FileName => (string)files.SelectedItem!;
     private Target[] Selected => leaves.Where(node => node.Checked).Select(node => (Target)node.Tag!).ToArray();
 
@@ -63,20 +66,22 @@ internal sealed class PaymentConfigDialog : Form
         ShowInTaskbar = false;
         files.Items.AddRange([PaymentDocument.ProviderFile, PaymentDocument.ServiceFile]);
         files.SelectedIndex = 0;
-        var layout = new TableLayoutPanel { ColumnCount = 2, RowCount = 5, Dock = DockStyle.Fill, Padding = new(16) };
+        var layout = new TableLayoutPanel { ColumnCount = 2, RowCount = 6, Dock = DockStyle.Fill, Padding = new(16) };
         layout.ColumnStyles.Add(new(SizeType.Percent, 32));
         layout.ColumnStyles.Add(new(SizeType.Percent, 68));
-        foreach (var size in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
+        foreach (var size in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
             layout.RowStyles.Add(new(size, 100));
         layout.Controls.Add(Bar(all, none), 0, 0);
         layout.Controls.Add(Bar(files, reload, compare), 1, 0);
         layout.Controls.Add(new Label { AutoSize = true, Text = "Host / Terminaltyp / Dienst", Padding = new(0, 6, 0, 6) }, 0, 1);
         layout.Controls.Add(heading, 1, 1);
         layout.Controls.Add(services, 0, 2);
-        layout.Controls.Add(editor, 1, 2);
-        layout.Controls.Add(Bar(save, close), 0, 3);
-        layout.Controls.Add(status, 1, 3);
-        layout.Controls.Add(errors, 0, 4);
+        layout.SetRowSpan(services, 2);
+        layout.Controls.Add(fill, 1, 2);
+        layout.Controls.Add(editor, 1, 3);
+        layout.Controls.Add(Bar(save, close), 0, 4);
+        layout.Controls.Add(status, 1, 4);
+        layout.Controls.Add(errors, 0, 5);
         layout.SetColumnSpan(errors, 2);
         Controls.Add(layout);
         close.Click += (_, _) => Close();
@@ -92,6 +97,14 @@ internal sealed class PaymentConfigDialog : Form
         all.Click += async (_, _) => await SelectAsync(true);
         none.Click += async (_, _) => await SelectAsync(false);
         compare.Click += (_, _) => Report("pepper · Unterschiede je Dienst", differences);
+        fill.SelectedIndexChanged += (_, _) =>
+        {
+            if (busy) return;
+            status.Text = FillChoice is { } choice
+                ? $"Strg+S ergänzt {choice.MissingCount} von {providers.Length} Diensten · Vorhandene Werte bleiben erhalten."
+                : "Nur geänderte Felder werden übernommen · Strg+S zum Speichern";
+            UpdateButtons();
+        };
         services.AfterCheck += async (_, e) =>
         {
             if (selecting || e.Node == null) return;
@@ -123,7 +136,8 @@ internal sealed class PaymentConfigDialog : Form
         services.Enabled = files.Enabled = none.Enabled = !busy && !Dirty && leaves.Count > 0;
         all.Enabled = services.Enabled && CommonType() != null;
         reload.Enabled = close.Enabled = !busy;
-        editor.ReadOnly = busy || !ready;
+        editor.ReadOnly = busy || !ready || FillChoice != null;
+        fill.Enabled = !busy && ready && editor.Text == baseline;
         save.Enabled = !busy && ready && Dirty;
         compare.Enabled = !busy && differences.Count > 0;
     }
@@ -256,6 +270,8 @@ internal sealed class PaymentConfigDialog : Form
         busy = true;
         ready = false;
         original = null;
+        fill.Items.Clear();
+        fill.Visible = false;
         errors.Visible = false;
         providers = [];
         differences.Clear();
@@ -302,7 +318,16 @@ internal sealed class PaymentConfigDialog : Form
     private void ShowComparison(Target[] targets)
     {
         differences.Clear();
-        var text = PaymentDocument.Compare(providers, targets.Select(t => t.ToString()).ToArray(), differences);
+        var choices = new List<PaymentDocument.MissingValue>();
+        var text = PaymentDocument.Compare(providers, targets.Select(t => t.ToString()).ToArray(), differences, choices);
+        fill.Items.Clear();
+        fill.Visible = FileName == PaymentDocument.ProviderFile && choices.Count > 0;
+        if (fill.Visible)
+        {
+            fill.Items.Add("Nur fehlende ergänzen · Parameter und Wert auswählen …");
+            fill.Items.AddRange(choices.ToArray());
+            fill.SelectedIndex = 0;
+        }
         compare.Text = $"Unterschiede ({differences.Count})";
         SetText(FileName == PaymentDocument.ProviderFile ? text : "{\r\n  \r\n}");
     }
@@ -321,6 +346,7 @@ internal sealed class PaymentConfigDialog : Form
         busy = true;
         UpdateButtons();
         var targets = Selected;
+        var fillChoice = FillChoice;
         try
         {
             string text = editor.Text;
@@ -348,7 +374,7 @@ internal sealed class PaymentConfigDialog : Form
                         doc = FileName == PaymentDocument.ProviderFile ? current : await ReadAsync(target);
                         if (FileName == PaymentDocument.ServiceFile) providerHash = current.Hash;
                     }
-                    var change = doc.Prepare(input, targets.Length > 1);
+                    var change = fillChoice == null ? doc.Prepare(input, targets.Length > 1) : doc.FillMissing(fillChoice);
                     if (targets.Length > 1 && FileName == PaymentDocument.ProviderFile && change != null &&
                         new PaymentDocument(change.Content, FileName).TerminalType == null)
                         throw new InvalidDataException("Ungültiger terminalType.");

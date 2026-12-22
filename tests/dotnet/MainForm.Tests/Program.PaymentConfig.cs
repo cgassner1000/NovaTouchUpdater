@@ -8,6 +8,7 @@ internal static partial class Program
     private sealed class PaymentRunner(byte[] bytes) : IWorkerRunner
     {
         internal readonly List<WorkerRequest> Writes = [];
+        internal readonly Dictionary<string, byte[]> Configs = [];
         internal readonly HashSet<string> Contacted = [];
         internal bool FailSecond;
         internal int SecondType = 108;
@@ -22,6 +23,7 @@ internal static partial class Program
                     PaymentTypes = new() { ["Nt.Payment.108"] = request.Host == "A" ? "108" : SecondType.ToString(),
                         ["Nt.Payment.Other"] = "109", ["Nt.Payment.Extra"] = "108" } },
                 "payment-read" when FailSecond && request.Host == "B" => new WorkerResult { Error = "offline" },
+                "payment-read" when Configs.ContainsKey(request.Host) => new WorkerResult { Success = true, PaymentContent = Configs[request.Host] },
                 "payment-read" => new WorkerResult { Success = true, PaymentContent = request.Host == "B" ?
                     Encoding.UTF8.GetBytes("""{"pepper":{"terminalType":108,"ticketWidth":39,"terminalId":2,"hostName":"127.0.0.1:20003"}}""".Replace("108", SecondType.ToString())) : bytes },
                 "payment-save" => new WorkerResult { Success = true, Changed = true },
@@ -113,6 +115,37 @@ internal static partial class Program
         }
         HostState Host(string name) => new() { Host = name, Connection = "Verbunden",
             Services = [new() { Kind = "payment", Name = "Nt.Payment.108" }] };
+        var clients30 = Enumerable.Range(1, 30).Select(i => Host($"Client{i:D2}")).ToArray();
+        using (var batch = new PaymentRunner(raw))
+        using (var config = new PaymentConfigDialog(clients30, batch, h => new() { Host = h.Host }, 4))
+        {
+            for (int i = 0; i < clients30.Length; i++)
+            {
+                var pepper = new JsonObject { ["terminalType"] = 108, ["terminalId"] = i };
+                if (i < 5) pepper["extra"] = i == 0 ? null : i == 1 ? 17 : 42;
+                if (i == 0) pepper["merchantPassword"] = "private";
+                batch.Configs[clients30[i].Host] = JsonSerializer.SerializeToUtf8Bytes(new JsonObject { ["pepper"] = pepper });
+            }
+            config.Show();
+            Application.DoEvents();
+            All(config).OfType<Button>().Single(b => b.Text == "Gleicher Typ").PerformClick();
+            var fill = All(config).OfType<ComboBox>().Single(b => b.Name == "fillMissing");
+            var options = fill.Items.OfType<PaymentDocument.MissingValue>().ToArray();
+            Assert(fill.Visible && options.Length == 3 && options.All(c => c.Path.Single() == "extra" && c.MissingCount == 25),
+                "only missing, non-secret parameters are offered with each distinct source value");
+            fill.SelectedItem = options.Single(c => c.Value?.GetValue<int>() == 42 && c.Sources == 3);
+            Assert(All(config).OfType<TextBox>().Single(b => b.Name == "paymentJson").ReadOnly, "fill cannot mix with manual edits");
+            All(config).OfType<Button>().Single(b => b.Text == "Speichern").PerformClick();
+            Assert(batch.Writes.Count == 25 && batch.Writes.Select(w => w.Host).ToHashSet().SetEquals(clients30.Skip(5).Select(h => h.Host)),
+                "only 25 missing services written, no restart for any existing value including null");
+            foreach (var write in batch.Writes)
+            {
+                var expectedConfig = JsonNode.Parse(batch.Configs[write.Host])!;
+                expectedConfig["pepper"]!["extra"] = 42;
+                if (!JsonNode.DeepEquals(expectedConfig, JsonNode.Parse(write.PaymentContent!))) throw new Exception("unexpected field change");
+            }
+            Assert(!fill.Visible && !All(config).OfType<Button>().Single(b => b.Text == "Speichern").Enabled, "only extra added and choice cleared after save");
+        }
         var offline = Host("Offline");
         offline.Connection = "Nicht erreichbar";
         var missing = Host("Missing");
