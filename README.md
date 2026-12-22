@@ -163,6 +163,26 @@ Vorhandene Configs ohne diese Einstellung starten weiterhin mit **Remote**. Der 
 
 Mit aktivierten erweiterten Funktionen öffnet rechts **Check Database** ein Fenster mit den InterSystems-IRIS-Instanzen aller ausgewählten lokalen und Remote-Hosts. Die Einträge zeigen **Host / Instanz** mit den darunterliegenden Namespaces. Namen mit Präfix **`%`** werden ausgeblendet; `USER` bleibt sichtbar. Auf jedem Zielrechner liest die Erkennung beide Registry-Ansichten unter `HKLM\SOFTWARE\InterSystems\IRIS\Configurations`; `Directory`, `ConfigFile` beziehungsweise `Properties` bestimmen Installationspfad und aktive CPF. Ohne registrierte CPF wird `iris.cpf` im Installationsordner verwendet. Die Namespace-Namen stammen aus dem [Abschnitt `[Namespaces]` der IRIS-Konfigurationsdatei](https://docs.intersystems.com/irislatest/csp/docbook/DocBook.UI.Page.cls?KEY=RACS_namespaces). So werden auch gestoppte Instanzen ohne Datenbankanmeldung aufgelistet. Remote verwendet der Check WinRM mit den eingestellten Zugangsdaten, HTTPS und Port. Hosts ohne IRIS-Instanzen werden ohne Hinweis ausgelassen. Ein nicht erreichbarer Host verdeckt die Ergebnisse anderer Hosts nicht. Eine Instanzauswahl zeigt Version, Installations- und Konfigurationspfad, SuperServer-Port sowie Lesefehler. **Aktualisieren** liest erneut. Der Check ändert keine Daten, Konfigurationen oder Dienste.
 
+### Nt.Payment konfigurieren
+
+Im Kontextmenü eines lokalen oder entfernten Hosts öffnet **Nt.Payment konfigurieren** die Liste der installierten Payment-Dienste. Wähle den Dienst und die Datei `Nt.Payment.Provider.config.json` oder `Nt.Payment.Service.config.json` im jeweiligen Dienstordner unter `%SystemRoot%\System32\config\systemprofile\AppData\Roaming\Novacom`.
+
+In der Provider-Datei zeigt und bearbeitet der Editor ausschließlich die Parameter unter `pepper`. Alle übrigen Abschnitte bleiben bytegenau erhalten. Fehlt das Objekt `pepper`, bleibt die Bearbeitung gesperrt. In der Service-Datei ist die gesamte Konfiguration bearbeitbar.
+
+Bei einem Rechtsklick auf einen angehakten Client stehen die angehakten Clients des aktuellen Modus zur Auswahl. Bei einem Rechtsklick auf einen nicht angehakten Client öffnet sich nur dieser Client. Wähle die Dienste im Dialog links aus. Anfangs ist nur der erste Dienst des angeklickten Clients angehakt.
+
+- **Ein Dienst** öffnet den vorhandenen JSON-Inhalt zum Bearbeiten, Ergänzen und Löschen. Maskierte Werte bleiben erhalten, solange du den Platzhalter unverändert lässt. Wenn du eine Eigenschaft ganz entfernst, wird sie gelöscht.
+- **Mehrere Dienste** lassen sich nur gemeinsam bearbeiten, wenn `pepper.terminalType` für alle vorhanden und gleich ist. Diese Prüfung gilt auch für die Service-Datei.
+- **Provider-Datei** zeigt alle Felder aus `pepper`. Gleiche Werte erscheinen direkt, andere als `«unterschiedlich»` oder `«teilweise fehlend»`. Unter **Unterschiede** siehst du die Werte je Dienst. Zugangsdaten bleiben maskiert. Ersetze zum Beispiel den Platzhalter bei `ticketWidth` durch die Zahl `42` ohne Anführungszeichen. Unveränderte Felder behalten ihren individuellen Wert.
+- **Service-Datei** öffnet bei mehreren Diensten ein leeres JSON-Objekt für gemeinsame Änderungen. Nur eingetragene Felder werden gesetzt oder ergänzt. In beiden Dateien werden Arrays als Ganzes ersetzt. `null` setzt den JSON-Wert null. Zum Löschen wähle einen einzelnen Dienst.
+- **Strg+S** und **Speichern** übernehmen die Änderungen direkt ohne Rückfrage. Der Editor ergänzt eindeutig fehlende Kommas und prüft das vollständige JSON jeder geänderten Datei. Bei anderen Syntaxfehlern bleibt die Eingabe zur Korrektur stehen.
+- Schlägt die Vorprüfung eines ausgewählten Dienstes fehl, wird nichts geschrieben. Andernfalls verarbeitet der Updater die Änderungen mit der eingestellten Parallelität. Fehler erscheinen direkt im Editorfenster. Ein Fehler während des Schreibens macht erfolgreiche Änderungen auf anderen Zielen nicht rückgängig.
+- Der Updater prüft den Dateistand vor dem Schreiben und sichert das Original im selben Ordner als .bak. Sobald der Dienst wieder läuft, löscht der Updater die Sicherung dieses Speichervorgangs. Bereits vorhandene Sicherungen bleiben erhalten. **Neu laden** verwirft vorgemerkte Änderungen nach Rückfrage.
+
+Nach dem Speichern einer geänderten Datei startet der Updater nur den ausgewählten Payment-Dienst neu und prüft, ob er läuft. Bei einem fehlgeschlagenen Neustart bleibt die Änderung gespeichert. Der Dialog zeigt den Fehler und den Pfad zur Sicherung an.
+
+Der Editor unterstützt UTF-8-JSON mit oder ohne BOM bis 1 MB. Er prüft die JSON-Typen. Ob der jeweilige Payment-Dienst den Parameter unterstützt, hängt von seiner Version ab.
+
 ### IRIS Terminal Befehl
 
 Über das Kontextmenü einer Hostzeile öffnest du die Konsole für genau diesen Rechner. Der Button **IRIS Terminal Befehl** neben **Check Database** übernimmt die Auswahl aus der Hostliste. Der Terminal-Button ist auch ohne erweiterte Funktionen verfügbar.

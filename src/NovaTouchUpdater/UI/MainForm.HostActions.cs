@@ -26,6 +26,18 @@ public sealed partial class MainForm
         hostActionsMenu.Items.Add(new ToolStripSeparator());
         Add("hostCollectLogs", "Collect Logs", CollectHostLogsAsync);
         hostActionsMenu.Items.Add(new ToolStripSeparator());
+        Add("hostPaymentConfig", "Nt.Payment konfigurieren", host =>
+        {
+            var selected = SelectedHosts();
+            HostState[] targets = selected.Contains(host) ? [host, .. selected.Where(h => h != host)] : [host];
+            if (ValidateTargetCredentials(targets))
+            {
+                using var dialog = new PaymentConfigDialog(targets, runner, HostRequest, (int)nUpdate.Value);
+                dialog.ShowDialog(this);
+            }
+            return Task.CompletedTask;
+        });
+        hostActionsMenu.Items.Add(new ToolStripSeparator());
         Add("hostConnect", "Connect", CheckRemoteHostConnectionAsync);
         Add("hostWinRm", "WinRM konfigurieren", host => { ShowWinRmConfiguration([host], [host.Host], allowUnconfirmedClientSetup: true); return Task.CompletedTask; });
         hostActionsMenu.Items.Add(new ToolStripSeparator { Name = "hostWinRmSeparator" });
@@ -43,7 +55,7 @@ public sealed partial class MainForm
             {
                 HostState? host = contextHost;
                 if (host is null || !hosts.Contains(host) || !CanStartHostScan || !hostActionTask.IsCompleted) return;
-                if (name is "hostUpdate" or "hostCommand" or "hostCollectLogs" && IsUnreachableRemoteHost(host)) return;
+                if (name is "hostUpdate" or "hostCommand" or "hostCollectLogs" or "hostPaymentConfig" && IsUnreachableRemoteHost(host)) return;
                 if (name == "hostExplorer" && !HasHostConnection(host)) return;
                 if (name == "hostConnect" && HasHostConnection(host)) return;
                 hostActionTask = action(host);
@@ -73,6 +85,7 @@ public sealed partial class MainForm
         hostActionsMenu.Items["hostCommand"]!.ToolTipText = host.IsLocal ? "Eingabeaufforderung als Administrator öffnen." : "Interaktive PowerShell mit Administratorrechten über die eingestellte WinRM-Verbindung öffnen.";
         hostActionsMenu.Items["hostRestartPos"]!.Enabled = idle && (host.InstalledPrograms.Any(program => program.Kind == "pos") || HasInstalledVersion(host.PosVersion));
         hostActionsMenu.Items["hostRestartPayment"]!.Enabled = idle && HasService(host, "payment");
+        hostActionsMenu.Items["hostPaymentConfig"]!.Enabled = idle && !IsUnreachableRemoteHost(host);
         hostActionsMenu.Items["hostRestartFiscal"]!.Enabled = idle && HasService(host, "fiscal");
         hostActionsMenu.Items["hostRestartServerSuite"]!.Enabled = idle && HasService(host, "serversuite");
         hostActionsMenu.Items["hostRemove"]!.Enabled = idle && !host.IsLocal;
@@ -117,14 +130,16 @@ public sealed partial class MainForm
     private void ShowIrisTerminal(HostState[] selected)
     {
         if (!CanStartHostScan || selected.Length == 0 || !ValidateTargetCredentials(selected)) return;
-        using var dialog = new IrisTerminalForm(selected, runner, (int)nUpdate.Value, host => new WorkerRequest
-        {
-            Host = host.Host, LocalExecution = host.IsLocal,
-            Username = host.IsLocal ? "" : txtUser.Text.Trim(), Password = host.IsLocal ? "" : txtPassword.Text,
-            UseSsl = !host.IsLocal && chkSsl.Checked, HttpsPort = (int)nHttpsPort.Value
-        }, irisCommandHistory);
+        using var dialog = new IrisTerminalForm(selected, runner, (int)nUpdate.Value, HostRequest, irisCommandHistory);
         dialog.ShowDialog(this);
     }
+
+    private WorkerRequest HostRequest(HostState host) => new()
+    {
+        Host = host.Host, LocalExecution = host.IsLocal,
+        Username = host.IsLocal ? "" : txtUser.Text.Trim(), Password = host.IsLocal ? "" : txtPassword.Text,
+        UseSsl = !host.IsLocal && chkSsl.Checked, HttpsPort = (int)nHttpsPort.Value
+    };
 
     private Task OpenHostVnc(HostState host)
     {

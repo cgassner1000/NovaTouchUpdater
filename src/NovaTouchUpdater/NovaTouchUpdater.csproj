@@ -50,6 +50,7 @@
     <EmbeddedResource Include="Scripts\DatabaseStreaming.ps1" LogicalName="NovaTouchUpdater.DatabaseStreaming.ps1" />
     <EmbeddedResource Include="Scripts\RemoteSoftwareDatabase.ps1" LogicalName="NovaTouchUpdater.RemoteSoftwareDatabase.ps1" />
     <EmbeddedResource Include="Scripts\IrisTerminal.ps1" LogicalName="NovaTouchUpdater.IrisTerminal.ps1" />
+    <EmbeddedResource Include="Scripts\PaymentConfig.ps1" LogicalName="NovaTouchUpdater.PaymentConfig.ps1" />
     <EmbeddedResource Include="Scripts\ServicePacks.ps1" LogicalName="NovaTouchUpdater.ServicePacks.ps1" />
     <EmbeddedResource Include="Scripts\SoftwareCompilation.ps1" LogicalName="NovaTouchUpdater.SoftwareCompilation.ps1" />
     <EmbeddedResource Include="Scripts\RemoteCommand.ps1" LogicalName="NovaTouchUpdater.RemoteCommand.ps1" />

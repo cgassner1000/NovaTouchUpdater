@@ -466,6 +466,12 @@ try {
     try {
         $session = if ($localExecution) { [pscustomobject]@{ NovaTouchLocal=$true } } else { New-PSSession @sessionArgs }
         if ($req.Action -eq 'collect-logs') { Emit (CollectHostLogs $req $session); exit 0 }
+        if ($req.Action -in @('payment-list','payment-read','payment-save')) {
+            $paymentArgs = @($req.Action,$req.PaymentService,$req.PaymentFile,$req.PaymentHash,$req.PaymentContent,$req.PaymentProviderHash)
+            $response = InvokeWorkerCommand -Session $session -ScriptBlock ${function:InvokePaymentConfig} -ArgumentList $paymentArgs
+            Emit $response
+            exit 0
+        }
         if ($req.Action -eq 'compile-software-packages') { Emit (InvokeSoftwareCompilation $req $session $PSCommandPath); exit 0 }
         if ($req.Action -eq 'import-servicepacks') { Emit (ImportRemoteServicePacks $req $session $PSCommandPath); exit 0 }
         if ($req.Action -in @('database-inventory','iris-terminal')) {

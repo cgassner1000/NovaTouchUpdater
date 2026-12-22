@@ -11,6 +11,11 @@ public sealed class WorkerRequest
     public string Action { get; set; } = "";
     public string IrisInstance { get; set; } = "";
     public string IrisNamespace { get; set; } = "";
+    public string PaymentService { get; set; } = "";
+    public string PaymentFile { get; set; } = "";
+    public string PaymentHash { get; set; } = "";
+    public string PaymentProviderHash { get; set; } = "";
+    public byte[]? PaymentContent { get; set; }
     public string ObjectScript { get; set; } = "";
     public string LogCollectionDirectory { get; set; } = "";
     public bool LocalExecution { get; set; }
@@ -171,6 +176,8 @@ public sealed class WorkerEvent
 public sealed class WorkerResult
 {
     public string TerminalOutput { get; set; } = "";
+    public string[] PaymentServices { get; set; } = [];
+    public byte[]? PaymentContent { get; set; }
     public int? TransactionLevel { get; set; }
     public int LogFileCount { get; set; }
     public string[] LogCollectionWarnings { get; set; } = [];
@@ -247,7 +254,7 @@ public sealed class WorkerRunner : IWorkerRunner
         string script = reader.ReadToEnd();
         if (resourceName == "NovaTouchUpdater.RemoteWorker.ps1")
         {
-            foreach (string helper in new[] { "UpdateSteps", "ServerSuiteSetup", "UploadDirectory", "MsiUpdates", "SoftwareDatabase", "DatabaseStreaming", "RemoteSoftwareDatabase", "IrisTerminal", "ServicePacks", "SoftwareCompilation", "LogCollection" })
+            foreach (string helper in new[] { "UpdateSteps", "ServerSuiteSetup", "UploadDirectory", "MsiUpdates", "SoftwareDatabase", "DatabaseStreaming", "RemoteSoftwareDatabase", "IrisTerminal", "ServicePacks", "SoftwareCompilation", "LogCollection", "PaymentConfig" })
             {
                 using Stream steps = Assembly.GetExecutingAssembly().GetManifestResourceStream($"NovaTouchUpdater.{helper}.ps1")
                     ?? throw new InvalidOperationException($"Die eingebetteten Schritte {helper} fehlen.");

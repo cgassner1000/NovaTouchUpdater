@@ -87,9 +87,11 @@ internal static partial class Program
                 }
                 Assert(selected.SequenceEqual(Field<List<HostState>>(form, "hosts").Select(host => host.IsSelected)), "right-clicking the selection cell does not change any checkbox");
                 Assert(rowMenu.Items.OfType<ToolStripMenuItem>().Where(item => item.Available).Select(item => item.Text).SequenceEqual(new[]
-                    { "VNC Fernwartung starten", "Update", "Explorer öffnen", "Eingabeaufforderung", "IRIS Terminal Befehl", "Collect Logs", "NovaTouch POS neustarten", "Nt.Payment neustarten", "Nt.Fiskal neustarten", "NT3.Server.Suite neustarten", "Client entfernen" }) &&
-                    rowMenu.Items.OfType<ToolStripSeparator>().Count(item => item.Available) == 3, "host actions have the requested order and separators");
+                    { "VNC Fernwartung starten", "Update", "Explorer öffnen", "Eingabeaufforderung", "IRIS Terminal Befehl", "Collect Logs", "Nt.Payment konfigurieren", "NovaTouch POS neustarten", "Nt.Payment neustarten", "Nt.Fiskal neustarten", "NT3.Server.Suite neustarten", "Client entfernen" }) &&
+                    rowMenu.Items.OfType<ToolStripSeparator>().Count(item => item.Available) == 4, "host actions have the requested order and separators");
                 int collectIndex = rowMenu.Items.IndexOfKey("hostCollectLogs");
+                Assert(rowMenu.Items.IndexOfKey("hostPaymentConfig") == collectIndex + 2 && rowMenu.Items[collectIndex + 3] is ToolStripSeparator,
+                    "payment editor has its own section after Collect Logs");
                 Assert(rowMenu.Items[collectIndex - 1] is ToolStripSeparator && rowMenu.Items[collectIndex + 1] is ToolStripSeparator,
                     "Collect Logs sits in its own section directly after the command prompt");
                 Rectangle last = table.GetRowDisplayRectangle(table.Rows.Count - 1, false);
